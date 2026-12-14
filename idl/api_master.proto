@@ -52,9 +52,18 @@ message ListNodePortSnapshotsRequest {
   repeated string server_ids = 2;
 }
 
+message ReservedPort {
+  string node_id = 1;
+  string protocol = 2;
+  uint32 port = 3;
+  string resource_type = 4;
+  string resource_id = 5;
+}
+
 message ListNodePortSnapshotsResponse {
   optional common.Status status = 1;
   repeated NodePortSnapshot snapshots = 2;
+  repeated ReservedPort reservations = 3;
 }
 
 message GetClientCertRequest {

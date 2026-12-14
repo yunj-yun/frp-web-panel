@@ -19,8 +19,9 @@ type GatewayRouteQuery interface {
 }
 
 type GatewayRouteMutation interface {
-	CreateGatewayRoute(userInfo models.UserInfo, route *models.GatewayRoute) error
-	UpdateGatewayRoute(userInfo models.UserInfo, route *models.GatewayRoute) error
+	SetGatewayResult(models.UserInfo, *models.GatewayRoute) error
+	CreateGatewayRoute(userInfo models.UserInfo, route *models.GatewayRoute, assignment *models.ServerEntity) error
+	UpdateGatewayRoute(userInfo models.UserInfo, route *models.GatewayRoute, assignment *models.ServerEntity) error
 	DeleteGatewayRoute(userInfo models.UserInfo, id uint) error
 	UpdateGatewayRouteApplyStatus(userInfo models.UserInfo, serverID string, status, errorMessage string, appliedAt *time.Time) error
 }
@@ -115,7 +116,7 @@ func (q *gatewayRouteQuery) FindGatewayRouteConflict(userInfo models.UserInfo, d
 	return route, err
 }
 
-func (m *gatewayRouteMutation) CreateGatewayRoute(userInfo models.UserInfo, route *models.GatewayRoute) error {
+func (m *gatewayRouteMutation) CreateGatewayRoute(userInfo models.UserInfo, route *models.GatewayRoute, assignment *models.ServerEntity) error {
 	if route == nil {
 		return fmt.Errorf("gateway route is required")
 	}
@@ -123,6 +124,9 @@ func (m *gatewayRouteMutation) CreateGatewayRoute(userInfo models.UserInfo, rout
 	route.TenantID = userInfo.GetTenantID()
 	db := m.ctx.GetApp().GetDBManager().GetDefaultDB()
 	return db.Transaction(func(tx *gorm.DB) error {
+		if err := prepareGatewayTx(tx, userInfo, route, assignment); err != nil {
+			return err
+		}
 		if err := tx.Create(route).Error; err != nil {
 			return err
 		}
@@ -130,12 +134,15 @@ func (m *gatewayRouteMutation) CreateGatewayRoute(userInfo models.UserInfo, rout
 	})
 }
 
-func (m *gatewayRouteMutation) UpdateGatewayRoute(userInfo models.UserInfo, route *models.GatewayRoute) error {
+func (m *gatewayRouteMutation) UpdateGatewayRoute(userInfo models.UserInfo, route *models.GatewayRoute, assignment *models.ServerEntity) error {
 	if route == nil || route.ID == 0 {
 		return fmt.Errorf("gateway route is required")
 	}
 	db := m.ctx.GetApp().GetDBManager().GetDefaultDB()
 	return db.Transaction(func(tx *gorm.DB) error {
+		if err := prepareGatewayTx(tx, userInfo, route, assignment); err != nil {
+			return err
+		}
 		var existing models.GatewayRoute
 		if err := tx.Where(gatewayRouteScope(userInfo)).First(&existing, route.ID).Error; err != nil {
 			return err
@@ -248,4 +255,40 @@ func (m *gatewayRouteMutation) UpdateGatewayRouteApplyStatus(userInfo models.Use
 	}
 	db := m.ctx.GetApp().GetDBManager().GetDefaultDB().Where(gatewayRouteScope(userInfo)).Where("server_id = ?", serverID)
 	return db.Model(&models.GatewayRoute{}).Updates(updates).Error
+}
+
+// Never overwrite a newer edit with the snapshot sent to an Agent.
+func (m *gatewayRouteMutation) SetGatewayResult(user models.UserInfo, r *models.GatewayRoute) error {
+	return m.ctx.GetApp().GetDBManager().GetDefaultDB().Model(&models.GatewayRoute{}).
+		Where(gatewayRouteScope(user)).Where("id = ? AND updated_at = ?", r.ID, r.UpdatedAt).
+		Updates(map[string]any{"status": r.Status, "error_message": r.ErrorMessage, "last_applied_at": r.LastAppliedAt}).Error
+}
+
+// A concurrent edit must never be overwritten by a stale vhost candidate.
+func prepareGatewayTx(tx *gorm.DB, user models.UserInfo, r *models.GatewayRoute, assignment *models.ServerEntity) error {
+	var n int64
+	if err := tx.Model(&models.GatewayRoute{}).Where(gatewayRouteScope(user)).Where("domain=? AND listen_port=? AND id<>?", r.Domain, r.ListenPort, r.ID).Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("gateway already exists for %s:%d", r.Domain, r.ListenPort)
+	}
+	if assignment == nil {
+		return nil
+	}
+	if assignment.ServerID != r.ServerID {
+		return fmt.Errorf("gateway server changed")
+	}
+	cfg, err := assignment.GetConfigContent()
+	if err != nil {
+		return err
+	}
+	result := tx.Model(&models.Server{}).Where("server_id=? AND user_id=? AND tenant_id=? AND updated_at=?", assignment.ServerID, assignment.UserID, assignment.TenantID, assignment.UpdatedAt).Update("config_content", assignment.ConfigContent)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return fmt.Errorf("server configuration changed, retry gateway operation")
+	}
+	return reconcileServerPortReservationsTx(tx, user, r.ServerID, cfg)
 }

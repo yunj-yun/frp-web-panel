@@ -12,7 +12,7 @@ FRP Web Panel 是一个面向自托管环境的 FRP 管理与监控平台。它�
 - **Server 管理**：部署和管理 `frps`，生成 FRP Server Compose，并可同时运行 Caddy HTTPS 网关。
 - **Client 管理**：部署和管理 `frpc`，连接内网服务，接收 Master 下发的隧道配置。
 - **Worker 管理**：保留 Linux Worker 的创建、部署、运行状态和入口管理能力。
-- **隧道管理**：创建、编辑、删除和启停隧道；覆盖 TCP、UDP、HTTP、HTTPS 等常用模式，并保留高级 FRP JSON 配置。
+- **隧道管理** 支持 TCP、UDP、HTTP、HTTPS 透传和高级 FRP JSON 配置。
 - **节点监控**：查看在线状态、心跳、延迟、版本、平台、连接时间和最近端口快照。
 - **端口检查**：展示节点当前监听的 TCP/UDP 端口，并结合平台内已分配端口检查潜在冲突。
 - **流量统计**：查看隧道进出流量，支持近 1/3/7/30 天和自定义日期范围，并保留历史按日数据。
@@ -66,17 +66,28 @@ https://app.example.com:443
 
 - 登记一个或多个域名并选择目标 Server。
 - 选择 HTTP-01 或 TLS-ALPN-01 challenge。
-- 发起申请、重新申请和自动续期状态同步。
+- 证书由 Caddy 自动续期，证书列表标注 30 天内到期的记录。请求历史中的「配置已应用」只表示同步成功，签发结果请看证书状态。
 - 将域名绑定到 HTTPS Gateway 路由，并显示 Caddy 应用状态和错误信息。
 - 证书私钥只保存在目标 Server 的 Caddy 数据目录，不回传到 Master 数据库。
 
 使用证书前需要手动在 Cloudflare 或其他 DNS 服务商配置 A/AAAA 记录，使域名指向目标 Server。平台当前不调用 Cloudflare DNS API，也不负责修改 DNS。HTTP-01 要求公网 TCP 80 可达，TLS-ALPN-01 要求公网 TCP 443 可达；Caddy 需要独占这些端口。
 
-Server Compose 中的 Caddy 由面板生成的配置自动监听 80（HTTP-01 challenge 与 HTTP 跳转）和 443，无需在 Caddyfile 或 Compose 中手动添加端口映射；但宿主机 80/443 不能被 `frps` 的 `vhostHTTPPort` 或其他进程占用，并需要在防火墙/安全组中放行。
+Server Compose 中的 Caddy 使用 443 提供 HTTPS，HTTP-01 验证需要 80。生成的配置关闭了自动 HTTP 跳转。无需在 Caddyfile 或 Compose 中手动添加端口映射；但宿主机 80/443 不能被 `frps` 的 `vhostHTTPPort` 或其他进程占用，并需要在防火墙/安全组中放行。
 
 证书申请失败时，在证书中心打开“查看请求记录”可以看到失败原因，并跳转到目标服务端的日志页面查看 ACME 细节。Caddy 的运行日志写入 Caddy 数据目录下的 `logs/caddy.log`；在生成的 Server Compose 中，该目录以只读方式挂载到 frp-panel 容器的 `/caddy-data`（Caddy 容器内仍是 `/data`），因此不会与 frp-panel 自己的 `/data` 数据目录冲突。
 
-`type=https` 的 FRP 原生 HTTPS 隧道是另一种模式：TLS 通常透传到 Client 的本地服务，证书应由本地服务负责。它与 Server Caddy 终止 TLS 的 HTTPS Gateway 不同。首期不支持通配符证书和 DNS-01 自动化。公网 ACME 签发、自动续期和真实公网访问仍需要在具备公网地址的环境中由部署者验收。
+原生 HTTPS 透传由 Client 本地服务或插件处理 TLS，Server 的 `vhostHTTPSPort` 需避开 Caddy 监听端口。首期不支持通配符证书和 DNS-01 自动化。部署者已在公网验证 ACME 签发成功，续期需单独验收。
+
+### 多个内网服务共用公网 443
+
+使用 HTTPS 网关时，为每个内网服务创建一条名称唯一的 HTTP 隧道，分别设置不同的域名。将域名解析到同一台 Server，在网关中为每个域名选择对应的隧道和覆盖该域名的证书。所有路由都可以选择 443。
+
+| 公网域名 | HTTP 隧道 | Client 侧服务 |
+| --- | --- | --- |
+| nas.example.com | nas | 192.168.1.10:8880 |
+| git.example.com | git | 192.168.1.20:8880 |
+
+Caddy 在 443 终止 TLS，保留 Host 并转发到同一个 frps HTTP 端口。frps 按域名选择隧道。内网端口可以相同。面板会拒绝重复的域名与监听端口组合。上表为配置示例，实测范围见[验收记录](./VERIFICATION.md)。
 
 ## Docker 部署
 
@@ -204,7 +215,7 @@ Master 只发布两个端口：
 节点不需要源码，也不需要本地构建，只要 Docker 和网络能访问 Master。
 
 1. 登录 Master，在「服务端」或「客户端」页面创建节点。
-2. 打开节点详情页，复制或下载生成的 `docker-compose.yml`。
+2. 打开节点详情页，复制或下载 `docker-compose.yml`。文件含节点密钥，请妥善保存。部署前在目标主机执行 `ss -H -ltnup` 核对端口。
 3. 在该节点主机创建目录并保存 Compose：
 
 ```bash
@@ -291,7 +302,7 @@ cd frp-web-panel
 
 ### 隧道
 
-隧道可以选择 Client、Server、类型、本地地址、本地端口和远程端口。TCP、UDP、HTTP、HTTPS 等常用 FRP 配置有表单；高级模式保留原始 FRP JSON，保存前进行结构化校验。编辑或删除隧道时，页面会提示受影响的 Gateway 路由和证书绑定。
+高级模式提交时直接读取当前 JSON，单隧道编辑器要求数组中只有一条配置。「暂存」可将配置带回表单。停用、删除、迁移绑定中的 HTTP 隧道或移除网关需要的域名时，先变更或解除关联路由。
 
 对于 TCP/UDP 隧道，Server 上的 `remotePort` 需要同时满足：端口范围合法、平台内没有重复分配、最近一次节点端口快照未发现冲突。HTTP/HTTPS 隧道使用域名和 FRP HTTP 虚拟主机逻辑，不把本地 `8880` 直接当成公网 `443` 绑定端口。
 
@@ -307,11 +318,11 @@ Agent 优先执行 `ss -H -ltnup`，不可用时回退到系统 socket 查询，
 
 ## 流量、日志和远程终端
 
-- 流量按平台配置的时区切分自然日，支持近 1、3、7、30 天快捷查询。
-- 自定义查询使用半开区间 `[start, end)`；例如 10 月 7 日全天选择 `10-07 00:00` 到 `10-08 00:00`。
-- 统计页面同时显示入站、出站、合计和每日明细，并可按隧道、Client、Server 筛选。
+- 每日 03:00 按 Master 本地时间归档前一天。近 1 天显示今天最近上报的数据，节点还未上报时可能为空。
+- 自定义查询使用半开区间 `[start, end)`；页面上查询 10 月 7 日全天时，开始和结束日期都选 10 月 7 日。前端会将结束时间转换为次日零点。
+- 选择 Client 后，可按 Server 和隧道进一步筛选。日期按 Master 时区计算。
 - 日志页面支持节点实时日志和 FRP/Worker 日志流。
-- 远程终端通过 Master 与节点的控制通道建立 PTY 会话。生产环境如不需要该能力，可在 Master 配置 `CLIENT_FEATURES_ENABLE_REMOTE_SHELL=false` 后重启服务。
+- 远程终端通过 Master 与节点的控制通道建立 PTY 会话。生产环境如不需要该能力，请在对应的 Server 和 Client Agent 环境中设置 `CLIENT_FEATURES_ENABLE_REMOTE_SHELL=false` 并重建容器。Master 内置节点也要单独配置。
 
 ## 配置和安全建议
 
@@ -349,11 +360,13 @@ bash -n scripts/build-image.sh scripts/deploy-master.sh install.sh
 
 ## 当前边界
 
+本地源码已修复 Caddy 重启恢复和 workerd 运行时兼容问题。新构建使用 Debian bookworm-slim。升级前请查看[验证结果及发布注意事项](./VERIFICATION.md)，已发布镜像可能尚未包含这些修改。
+
 - WireGuard 组网页面、接口、运行时和产品文档已移除；FRP 隧道和 Worker 仍保留。
 - 暂不提供主机 CPU、内存、磁盘等完整主机监控；当前监控范围是节点、隧道、端口和流量。
 - 暂不调用 Cloudflare DNS API，也不自动修改 A/AAAA 记录。
 - 暂不支持通配符证书和 DNS-01 自动化。
-- 当前公网 ACME 签发、自动续期、浏览器信任链和真实公网 443 访问需要在具备公网地址的环境中由部署者完成验收。
+- 公网签发已由部署者验证。自动续期、Worker 独立网络和独立凭证轮换仍需后续验证或开发。
 
 ## 许可证与上游归属
 

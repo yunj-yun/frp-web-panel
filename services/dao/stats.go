@@ -42,11 +42,8 @@ func (m *statsMutation) AdminMSaveTodyStats(tx *gorm.DB, s []*models.HistoryProx
 	}
 
 	if err := tx.CreateInBatches(s, MSetBatchSize).Error; err != nil {
-		tx.Rollback()
+
 		return fmt.Errorf("AdminMSaveTodyStats failed to save history proxy stats: %v", err)
-	}
-	if err := tx.Commit().Error; err != nil {
-		return fmt.Errorf("AdminMSaveTodyStats failed to commit transaction: %v", err)
 	}
 	return nil
 }
@@ -138,12 +135,37 @@ func (q *statsQuery) ListHistoryStatsForRange(userInfo models.UserInfo, clientID
 	if proxyID != 0 {
 		db = db.Where("proxy_id = ?", proxyID)
 	}
+	// Today's counters are already deltas. Do not subtract yesterday's
+	// archived cumulative baseline from them.
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	var stats []*models.HistoryProxyStats
+	if !today.Before(start) && today.Before(end) {
+		var live []*models.ProxyStats
+		if err := db.Session(&gorm.Session{}).Where("updated_at >= ?", today).Find(&live).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range live {
+			stats = append(stats, &models.HistoryProxyStats{ProxyID: row.ProxyID, Name: row.Name, Type: row.Type, ClientID: row.ClientID, ServerID: row.ServerID, StatDate: today, TrafficIn: row.TodayTrafficIn, TrafficOut: row.TodayTrafficOut, Live: true})
+		}
+	}
+	if !start.Before(today) {
+		return stats, nil
+	}
 	// New rows use StatDate. The CreatedAt branch keeps older installations
 	// readable where StatDate was stored as a zero value rather than NULL.
 	db = db.Where("((stat_date >= ? AND stat_date < ?) OR (created_at >= ? AND created_at < ?))", lower, end, lower, end)
-	var stats []*models.HistoryProxyStats
-	if err := db.Order("stat_date ASC, created_at ASC, id ASC").Limit(50000).Find(&stats).Error; err != nil {
+	var history []*models.HistoryProxyStats
+	if err := db.Order("stat_date ASC, created_at ASC, id ASC").Limit(50001).Find(&history).Error; err != nil {
 		return nil, err
+	}
+	if len(history) > 50000 {
+		return nil, fmt.Errorf("too many snapshots, narrow the traffic scope")
+	}
+	for _, row := range history {
+		if row.StatDate.Before(today) {
+			stats = append(stats, row)
+		}
 	}
 	return stats, nil
 }

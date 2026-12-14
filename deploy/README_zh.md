@@ -119,7 +119,7 @@ sudo docker compose logs --tail=100 master
 节点不需要源码，也不需要本地构建，只要能拉取镜像并访问 Master。
 
 1. 登录 Master，在「服务端」或「客户端」页面创建节点。
-2. 打开节点详情页，复制或下载生成的 `docker-compose.yml`。
+2. 打开节点详情页，复制生成的 `docker-compose.yml`。
 3. 在该节点主机创建部署目录，保存 Compose 文件：
 
 ```bash
@@ -146,9 +146,13 @@ docker compose logs --tail=100 -f
 
 ### Server 节点额外说明
 
+节点详情页可以复制或下载 Compose。文件包含节点密钥。首次部署前，在目标 Linux 主机执行 `ss -H -ltnup` 核对监听。
+
 Server Compose 还会启动官方 `caddy:2-alpine`，并在 Compose 所在目录持久化 `./caddy`、`./caddy/data` 和 `./caddy/config`。**请保留整个目录**，删除 Caddy 数据会丢失已签发证书和续期状态。
 
-Caddy 由面板生成的配置自动监听 80（HTTP-01 challenge 与 HTTP 跳转）和 443，不需要在 Caddyfile 或 Compose 里手动添加端口映射；但宿主机 80/443 不能被 `frps` 的 `vhostHTTPPort` 或其他进程占用，并需要在防火墙/安全组中放行。
+Caddy 使用 443 提供 HTTPS，HTTP-01 验证需要 80。生成的配置关闭了自动 HTTP 跳转。不需要在 Caddyfile 或 Compose 里手动添加端口映射；但宿主机 80/443 不能被 `frps` 的 `vhostHTTPPort` 或其他进程占用，并需要在防火墙/安全组中放行。
+
+多个内网服务共用公网 443 时，给每条 HTTP 隧道分配不同的域名，并分别绑定 HTTPS 网关。原生 HTTPS 透传使用独立的 `vhostHTTPSPort`，不要与 Caddy 争用同一地址的 443。详见[多服务映射示例](../README.md#多个内网服务共用公网-443)。
 
 证书申请失败时，在证书中心打开「查看请求记录」查看错误，并可跳转到目标服务端日志；Caddy 运行日志会写入 Caddy 数据目录的 `logs/caddy.log`。生成的 Server Compose 会把该目录只读挂载到 frp-panel 容器的 `/caddy-data`（Caddy 容器内仍是 `/data`），避免与 frp-panel 自身的 `/data`（SQLite 数据库）冲突。
 
@@ -176,6 +180,8 @@ cd "$NODE_DIR"
 docker compose pull
 docker compose up -d
 ```
+
+使用本地修复版前，需要构建并使用对应版本的镜像。重新生成 Server Compose 并保留原目录映射，才能启用启动时校验及恢复 `./caddy/config/caddy/autosave.json`。该 Caddy 实例由面板管理，手工修改运行配置可能在下一次同步时被覆盖。
 
 升级前备份 Master 的 `.env` 和 `data/`，以及各节点的 Caddy 数据目录。
 

@@ -70,3 +70,12 @@ type CertificateJob struct {
 }
 
 func (CertificateJob) TableName() string { return "certificate_jobs" }
+
+// CaddyCleanup keeps the old server in reconciliation after its last
+// certificate is moved or deleted. No key material is stored here.
+type CaddyCleanup struct {
+	ID       uint `gorm:"primaryKey"`
+	UserID   int
+	TenantID int
+	ServerID string `gorm:"index"`
+}

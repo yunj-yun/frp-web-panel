@@ -52,13 +52,17 @@ func (c *AdminClient) Apply(ctx context.Context, caddyfile []byte) error {
 		return fmt.Errorf("Caddyfile exceeds %d bytes", maxCaddyfileSize)
 	}
 	previous, previousErr := c.snapshot(ctx)
-	if err := c.adapt(ctx, caddyfile); err != nil {
-		return err
+	adapted, err := c.request(ctx, http.MethodPost, "/adapt?adapter=caddyfile", caddyfile, "text/caddyfile")
+	if err != nil {
+		return fmt.Errorf("adapt Caddyfile: %w", err)
+	}
+	if previousErr == nil && sameDocument(previous, adapted) {
+		return nil
 	}
 	// /load needs the adapter query as well; Content-Type alone does not make
 	// Caddy parse a Caddyfile and would otherwise result in a JSON parse error.
 	if err := c.load(ctx, caddyfile, "text/caddyfile", "caddyfile"); err != nil {
-		if previousErr == nil && len(previous) > 0 {
+		if previousErr == nil && ValidateJSON(previous) {
 			if rollbackErr := c.load(ctx, previous, "application/json", ""); rollbackErr != nil {
 				return fmt.Errorf("load Caddyfile: %w; rollback failed: %v", err, rollbackErr)
 			}
@@ -70,15 +74,6 @@ func (c *AdminClient) Apply(ctx context.Context, caddyfile []byte) error {
 
 func (c *AdminClient) snapshot(ctx context.Context) ([]byte, error) {
 	return c.request(ctx, http.MethodGet, "/config/", nil, "")
-}
-
-func (c *AdminClient) adapt(ctx context.Context, caddyfile []byte) error {
-	// /adapt validates and converts the Caddyfile without changing the active
-	// configuration. Caddy returns a JSON config on success.
-	if _, err := c.request(ctx, http.MethodPost, "/adapt?adapter=caddyfile", caddyfile, "text/caddyfile"); err != nil {
-		return fmt.Errorf("adapt Caddyfile: %w", err)
-	}
-	return nil
 }
 
 func (c *AdminClient) load(ctx context.Context, body []byte, contentType, adapter string) error {

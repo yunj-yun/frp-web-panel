@@ -11,7 +11,6 @@ import { Providers } from '@/components/providers'
 import { ServerSelector } from '@/components/base/server-selector'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -63,7 +62,6 @@ function CertificateDialog({
   const [domains, setDomains] = useState(certificate?.domains.join('\n') ?? '')
   const [serverID, setServerID] = useState(certificate?.serverId ?? '')
   const [challenge, setChallenge] = useState(certificate?.challenge || 'http-01')
-  const [autoRenew, setAutoRenew] = useState(certificate?.autoRenew ?? true)
 
   const createMutation = useMutation({ mutationFn: createManagedCertificate })
   const updateMutation = useMutation({ mutationFn: updateManagedCertificate })
@@ -74,7 +72,6 @@ function CertificateDialog({
     setDomains(certificate?.domains.join('\n') ?? '')
     setServerID(certificate?.serverId ?? '')
     setChallenge(certificate?.challenge || 'http-01')
-    setAutoRenew(certificate?.autoRenew ?? true)
   }, [certificate])
 
   useEffect(() => {
@@ -95,14 +92,14 @@ function CertificateDialog({
             domains: domainValues,
             serverId: serverID,
             challenge,
-            autoRenew,
+            autoRenew: true,
           }))
         : await createMutation.mutateAsync(CreateManagedCertificateRequest.create({
             name,
             domains: domainValues,
             serverId: serverID,
             challenge,
-            autoRenew,
+            autoRenew: true,
           }))
       if (response.status?.code !== RespCode.SUCCESS) {
         throw new Error(response.status?.message || t('certificates.operationFailed'))
@@ -148,10 +145,7 @@ function CertificateDialog({
               </SelectContent>
             </Select>
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={autoRenew} onCheckedChange={(checked) => setAutoRenew(checked === true)} />
-            {t('certificates.autoRenew')}
-          </label>
+          <p className="text-sm text-muted-foreground">{t('certificates.autoRenew')}</p>
         </div>
         <DialogFooter>
           <Button onClick={save} disabled={isPending || !serverID || parseDomains(domains).length === 0}>
@@ -428,7 +422,12 @@ function CertificatesContent() {
                         <div className="mt-1 max-w-56 truncate text-xs text-destructive" title={certificate.errorMessage}>{certificate.errorMessage}</div>
                       )}
                     </TableCell>
-                    <TableCell className="text-sm text-muted-foreground">{formatDate(certificate.expiresAt, t('certificates.notIssued'), i18n.language)}</TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {formatDate(certificate.expiresAt, t('certificates.notIssued'), i18n.language)}
+                      {Number(certificate.expiresAt) > Date.now() && Number(certificate.expiresAt) <= Date.now() + 30 * 86400000 && (
+                        <Badge variant="destructive" className="ml-2">{t('certificates.expiringSoon')}</Badge>
+                      )}
+                    </TableCell>
                     <TableCell>
                       <div className="flex justify-end gap-1">
                         <Button variant="ghost" size="icon" title={t('certificates.edit')} onClick={() => openEdit(certificate)}><Pencil className="size-4" /></Button>

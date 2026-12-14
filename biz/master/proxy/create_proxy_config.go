@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 
+	v1 "github.com/fatedier/frp/pkg/config/v1"
+	"github.com/samber/lo"
 	"github.com/yunj-yun/frp-web-panel/biz/master/client"
 	"github.com/yunj-yun/frp-web-panel/common"
 	"github.com/yunj-yun/frp-web-panel/defs"
@@ -13,8 +15,6 @@ import (
 	"github.com/yunj-yun/frp-web-panel/services/dao"
 	"github.com/yunj-yun/frp-web-panel/utils"
 	"github.com/yunj-yun/frp-web-panel/utils/logger"
-	v1 "github.com/fatedier/frp/pkg/config/v1"
-	"github.com/samber/lo"
 
 	"gorm.io/gorm"
 )
@@ -113,6 +113,9 @@ func CreateProxyConfigWithTypedConfig(c *app.Context, param CreateProxyConfigWit
 		return fmt.Errorf("proxy config already exist")
 	}
 
+	if err = dao.NewQuery(c).CheckGatewayBindings(userInfo, existedProxyCfg, serverID, &typedProxyCfg); err != nil {
+		return err
+	}
 	reservationCreated, err := validateRemotePortAvailable(c, userInfo, serverID, clientID, clientEntity.OriginClientID, typedProxyCfg, proxyRecordID(existedProxyCfg))
 	if err != nil {
 		logger.Logger(c).WithError(err).Errorf("proxy remote port is unavailable, client: [%s], server: [%s], proxy: [%s]", clientID, serverID, proxyCfg.Name)

@@ -189,6 +189,7 @@ func (m *managedCertificateMutation) UpdateManagedCertificate(userInfo models.Us
 	if err := db.Where(certificateScope(userInfo)).First(&existing, certificate.ID).Error; err != nil {
 		return err
 	}
+	oldServerID := existing.ServerID
 	existing.Name = certificate.Name
 	existing.Domains = certificate.Domains
 	existing.PrimaryDomain = certificate.PrimaryDomain
@@ -202,7 +203,15 @@ func (m *managedCertificateMutation) UpdateManagedCertificate(userInfo models.Us
 	existing.ErrorMessage = ""
 	existing.IssuedAt = nil
 	existing.ExpiresAt = nil
-	return db.Save(&existing).Error
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&existing).Error; err != nil {
+			return err
+		}
+		if oldServerID == existing.ServerID {
+			return nil
+		}
+		return queueCaddyCleanup(tx, userInfo, oldServerID)
+	})
 }
 
 func (m *managedCertificateMutation) DeleteManagedCertificate(userInfo models.UserInfo, id uint) error {
@@ -214,7 +223,12 @@ func (m *managedCertificateMutation) DeleteManagedCertificate(userInfo models.Us
 	if err := db.Where(certificateScope(userInfo)).First(&certificate, id).Error; err != nil {
 		return err
 	}
-	return db.Delete(&certificate).Error
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&certificate).Error; err != nil {
+			return err
+		}
+		return queueCaddyCleanup(tx, userInfo, certificate.ServerID)
+	})
 }
 
 func (m *managedCertificateMutation) QueueCertificateJob(userInfo models.UserInfo, certificateID uint, action string) (*models.CertificateJob, error) {
@@ -348,4 +362,8 @@ func (m *managedCertificateMutation) AdminUpdateManagedCertificateStatus(certifi
 	return m.ctx.GetApp().GetDBManager().GetDefaultDB().Model(&models.ManagedCertificate{}).
 		Where("id = ? AND user_id = ? AND tenant_id = ?", certificateID, userID, tenantID).
 		Updates(updates).Error
+}
+
+func queueCaddyCleanup(tx *gorm.DB, user models.UserInfo, serverID string) error {
+	return tx.Create(&models.CaddyCleanup{ServerID: serverID, UserID: user.GetUserID(), TenantID: user.GetTenantID()}).Error
 }

@@ -24,7 +24,7 @@ import { ClientConfig } from '@/types/client'
 import { ObjToUint8Array } from '@/lib/utils'
 import { VisitPreview } from '../base/visit-preview'
 import { ProxyConfig, Server } from '@/lib/pb/common'
-import { TypedProxyConfigValid } from '@/lib/consts'
+import { parseProxyDraft, TypedProxyConfigValid } from '@/lib/consts'
 import { toast } from 'sonner'
 import { $proxyTableRefetchTrigger } from '@/store/refetch-trigger'
 import { Switch } from '../ui/switch'
@@ -73,19 +73,19 @@ export const ProxyConfigMutateForm = ({
   const [proxyName, setProxyName] = useState<string | undefined>('')
   const [proxyType, setProxyType] = useState<ProxyType>('http')
   const [selectedServer, setSelectedServer] = useState<Server | undefined>()
-  const supportedProxyTypes: ProxyType[] = ['http', 'tcp', 'udp']
+  const supportedProxyTypes: ProxyType[] = ['http', 'https', 'tcp', 'udp']
   // advanced mode toggle
   const [advancedMode, setAdvancedMode] = useState<boolean>(false)
   const [rawConfig, setRawConfig] = useState<string>('{}')
 
   const createProxyConfigMutation = useMutation({
     mutationKey: ['createProxyConfig', newClientID, newServerID],
-    mutationFn: () =>
+    mutationFn: (configs: TypedProxyConfig[]) =>
       createProxyConfig({
         clientId: newClientID!,
         serverId: newServerID!,
         config: ObjToUint8Array({
-          proxies: proxyConfigs,
+          proxies: configs,
         } as ClientConfig),
         overwrite,
       }),
@@ -102,17 +102,22 @@ export const ProxyConfigMutateForm = ({
     },
   })
 
-  useEffect(() => {
-    if (proxyName && proxyType) {
-      setProxyConfigs([{ ...defaultProxyConfig, name: proxyName, type: proxyType }])
+  const readDraft = () => {
+    try {
+      return parseProxyDraft(rawConfig, disableChangeProxyName || overwrite ? defaultProxyConfig?.name : undefined)
+    } catch (error) {
+      toast.error(t(error instanceof SyntaxError ? 'proxy.config.invalid_json' : 'proxy.config.invalid_config'))
     }
-  }, [proxyName, proxyType])
+  }
 
-  useEffect(() => {
-    if (proxyConfigs) {
-      setRawConfig(JSON.stringify(proxyConfigs, null, 2))
-    }
-  }, [proxyConfigs, setRawConfig])
+  const applyDraft = () => {
+    const configs = readDraft()
+    if (!configs) return
+    setProxyConfigs(configs)
+    setProxyName(configs[0].name)
+    setProxyType(configs[0].type)
+    setAdvancedMode(false)
+  }
 
   useEffect(() => {
     if (defaultProxyConfig && defaultOriginalProxyConfig) {
@@ -133,7 +138,10 @@ export const ProxyConfigMutateForm = ({
       <ClientSelector setClientID={setNewClientID} clientID={newClientID} />
       <div className="flex items-center space-x-2 my-2">
         <Label>{t('proxy.config.advanced_mode')}</Label>
-        <Switch onCheckedChange={setAdvancedMode} />
+        <Switch checked={advancedMode} onCheckedChange={(enabled) => {
+          if (enabled) setRawConfig(JSON.stringify(proxyConfigs, null, 2))
+          setAdvancedMode(enabled)
+        }} />
       </div>
       {!advancedMode && (
         <>
@@ -142,7 +150,9 @@ export const ProxyConfigMutateForm = ({
             dataList={supportedProxyTypes.map((type) => ({ value: type, label: type }))}
             value={proxyType}
             setValue={(value) => {
+              if (value === proxyType) return
               setProxyType(value as ProxyType)
+              setProxyConfigs([{ name: proxyName || '', type: value as ProxyType }])
             }}
           />
           {proxyConfigs &&
@@ -159,12 +169,17 @@ export const ProxyConfigMutateForm = ({
           <Label>{t('proxy.config.proxy_name')} </Label>
           <Input
             className="text-sm"
-            defaultValue={proxyName}
-            onChange={(e) => setProxyName(e.target.value)}
+            value={proxyName}
+            onChange={(e) => {
+              const name = e.target.value
+              setProxyName(name)
+              setProxyConfigs([{ ...proxyConfigs[0], name, type: proxyType }])
+            }}
             disabled={disableChangeProxyName}
           />
           {proxyName && newClientID && newServerID && (
             <TypedProxyForm
+              key={proxyType}
               serverID={newServerID}
               clientID={newClientID}
               proxyName={proxyName}
@@ -184,29 +199,21 @@ export const ProxyConfigMutateForm = ({
             value={rawConfig}
             onChange={(e) => setRawConfig(e.target.value)}
           />
-          <Button
-            onClick={() => {
-              try {
-                const parsed = JSON.parse(rawConfig) as TypedProxyConfig[]
-                setProxyConfigs(parsed)
-              } catch {
-                toast(t('proxy.config.invalid_json'))
-                return
-              }
-            }}
-          >
+          <Button onClick={applyDraft}>
             {t('proxy.config.draft')}
           </Button>
         </>
       )}
       <Button
-        disabled={advancedMode ? proxyConfigs.length === 0 : !TypedProxyConfigValid(proxyConfigs[0])}
+        disabled={!newClientID || !newServerID || createProxyConfigMutation.isPending || (!advancedMode && !TypedProxyConfigValid(proxyConfigs[0]))}
         onClick={() => {
-          if (!TypedProxyConfigValid(proxyConfigs[0])) {
+          const configs = advancedMode ? readDraft() : proxyConfigs
+          if (!configs) return
+          if (!TypedProxyConfigValid(configs[0])) {
             toast(t('proxy.config.invalid_config'))
             return
           }
-          createProxyConfigMutation.mutate()
+          createProxyConfigMutation.mutate(configs)
         }}
       >
         {t('proxy.config.submit')}

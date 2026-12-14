@@ -269,6 +269,10 @@ export interface TrafficHistoryItem {
      * @generated from protobuf field: int64 stat_at = 8;
      */
     statAt: bigint;
+    /**
+     * @generated from protobuf field: string stat_day = 9;
+     */
+    statDay: string; // YYYY-MM-DD in Master timezone
 }
 /**
  * @generated from protobuf message api_client.ListTrafficHistoryRequest
@@ -294,6 +298,20 @@ export interface ListTrafficHistoryRequest {
      * @generated from protobuf field: optional int64 end_at = 5;
      */
     endAt?: bigint;
+    /**
+     * Date strings represent an exclusive end in the Master timezone.
+     *
+     * @generated from protobuf field: optional string start_date = 6;
+     */
+    startDate?: string;
+    /**
+     * @generated from protobuf field: optional string end_date = 7;
+     */
+    endDate?: string;
+    /**
+     * @generated from protobuf field: optional uint32 recent_days = 8;
+     */
+    recentDays?: number;
 }
 /**
  * @generated from protobuf message api_client.ListTrafficHistoryResponse
@@ -1824,7 +1842,8 @@ class TrafficHistoryItem$Type extends MessageType<TrafficHistoryItem> {
             { no: 5, name: "server_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 6, name: "traffic_in", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 7, name: "traffic_out", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 8, name: "stat_at", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 8, name: "stat_at", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 9, name: "stat_day", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
         ]);
     }
     create(value?: PartialMessage<TrafficHistoryItem>): TrafficHistoryItem {
@@ -1837,6 +1856,7 @@ class TrafficHistoryItem$Type extends MessageType<TrafficHistoryItem> {
         message.trafficIn = 0n;
         message.trafficOut = 0n;
         message.statAt = 0n;
+        message.statDay = "";
         if (value !== undefined)
             reflectionMergePartial<TrafficHistoryItem>(this, message, value);
         return message;
@@ -1869,6 +1889,9 @@ class TrafficHistoryItem$Type extends MessageType<TrafficHistoryItem> {
                     break;
                 case /* int64 stat_at */ 8:
                     message.statAt = reader.int64().toBigInt();
+                    break;
+                case /* string stat_day */ 9:
+                    message.statDay = reader.string();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1906,6 +1929,9 @@ class TrafficHistoryItem$Type extends MessageType<TrafficHistoryItem> {
         /* int64 stat_at = 8; */
         if (message.statAt !== 0n)
             writer.tag(8, WireType.Varint).int64(message.statAt);
+        /* string stat_day = 9; */
+        if (message.statDay !== "")
+            writer.tag(9, WireType.LengthDelimited).string(message.statDay);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -1924,7 +1950,10 @@ class ListTrafficHistoryRequest$Type extends MessageType<ListTrafficHistoryReque
             { no: 2, name: "server_id", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
             { no: 3, name: "proxy_id", kind: "scalar", opt: true, T: 13 /*ScalarType.UINT32*/ },
             { no: 4, name: "start_at", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 5, name: "end_at", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 5, name: "end_at", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "start_date", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
+            { no: 7, name: "end_date", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
+            { no: 8, name: "recent_days", kind: "scalar", opt: true, T: 13 /*ScalarType.UINT32*/ }
         ]);
     }
     create(value?: PartialMessage<ListTrafficHistoryRequest>): ListTrafficHistoryRequest {
@@ -1953,6 +1982,15 @@ class ListTrafficHistoryRequest$Type extends MessageType<ListTrafficHistoryReque
                 case /* optional int64 end_at */ 5:
                     message.endAt = reader.int64().toBigInt();
                     break;
+                case /* optional string start_date */ 6:
+                    message.startDate = reader.string();
+                    break;
+                case /* optional string end_date */ 7:
+                    message.endDate = reader.string();
+                    break;
+                case /* optional uint32 recent_days */ 8:
+                    message.recentDays = reader.uint32();
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -1980,6 +2018,15 @@ class ListTrafficHistoryRequest$Type extends MessageType<ListTrafficHistoryReque
         /* optional int64 end_at = 5; */
         if (message.endAt !== undefined)
             writer.tag(5, WireType.Varint).int64(message.endAt);
+        /* optional string start_date = 6; */
+        if (message.startDate !== undefined)
+            writer.tag(6, WireType.LengthDelimited).string(message.startDate);
+        /* optional string end_date = 7; */
+        if (message.endDate !== undefined)
+            writer.tag(7, WireType.LengthDelimited).string(message.endDate);
+        /* optional uint32 recent_days = 8; */
+        if (message.recentDays !== undefined)
+            writer.tag(8, WireType.Varint).uint32(message.recentDays);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

@@ -1,12 +1,16 @@
 # FRP Web 管理平台规划
 
+> 2026-12-14 更新　部署者已在公网验证 ACME 签发。续期单独验收。当前本地修复和保留的架构需求见[修复清单](./REPAIR_PLAN.md)及[复测结果](./VERIFICATION.md)。
+
 ## 1. 项目目标
 
 基于 `VaalaCat/frp-panel` 构建一个以 Docker 为主的内网穿透管理平台，提供节点部署、隧道管理、HTTPS 证书管理、流量统计和日常运维能力。
 
 目标用户不需要手动编写完整的 frpc/frps 配置，也不需要登录公网服务器修改反向代理配置。管理员在 Web 界面完成配置，目标节点通过生成的 Docker Compose 启动并连接到 Master。
 
-基线项目：`VaalaCat/frp-panel`，本次评估的上游快照为 `1a58b85`（2026-04-19），许可证为 AGPL-3.0。阶段 0 需要重新检查上游更新后再固定依赖版本。
+基线项目：`VaalaCat/frp-panel`，本次评估的上游快照为 `1a58b85`（2026-04-19），许可证为 AGPL-3.0。上游基线已固定。
+
+> 第 2–9 节是产品需求和验收目标。代码现状、未满足项与复测路径见[开发文档](./DEVELOPMENT_PLAN.md)和[需求核对记录](./VERIFICATION.md)。
 
 ### 已确认的首期决策
 
@@ -160,7 +164,7 @@ frps vhostHTTPPort，例如 8080
 
 - 创建节点：类型、名称、部署平台、架构、版本、外部地址和能力开关。
 - 节点详情：状态、心跳、延迟、版本、日志、控制台、隧道和 Compose。
-- Compose 页面：生成、复制、下载、重新生成和凭证轮换；Linux Server/Client Agent 使用 `network_mode: host`，不同时生成无效的 `ports:` 映射；Master 默认使用 bridge，Worker 执行环境独立隔离；优先使用 Master 返回的固定镜像版本，开发或未发布版本才回退到 `latest`。
+- Compose 页面：生成、复制、下载、重新生成和凭证轮换；Linux Server/Client Agent 使用 `network_mode: host`，不同时生成无效的 `ports:` 映射；Master 默认使用 bridge，Worker 执行环境独立隔离；目标是支持固定镜像版本。当前模板统一使用 `latest`，固定版本要手动修改。
 - 端口使用页面区分“当前监听”“平台已占用/预留”和“待应用配置将占用”，显示节点、TCP/UDP、监听地址、端口、采集时间及可确认的冲突来源；进程名作为尽力提供的信息，不作为扫描成功的前提。
 - 新节点首次部署前提供可复制的 `ss` 端口预检命令；节点上线后由 Agent 定期上报端口快照。应用配置前再次扫描并检查平台预留，启动后再以实际 bind/健康状态确认结果。
 - 检查结果只是扫描时点的观测，不能锁定操作系统端口；端口检查通过后仍可能被其他进程抢占，启动失败时应回报具体 bind 错误。
@@ -249,7 +253,7 @@ frps vhostHTTPPort，例如 8080
 - host 网络让 FRP Agent 能直接访问宿主机本地服务并观察宿主机监听端口，但端口快照不能消除扫描后的竞争；节点启动时的 bind 成功/失败才是最终结果。
 - Master 可检查平台自己的端口配置和已登记节点状态；只有在线 Agent 才能提供目标 Linux 主机当前端口快照。新节点首次部署前需由用户运行 Compose 页面提供的本机预检命令。
 
-## 10. 远端阶段性验收
+## 10. 历史远端阶段性验收（非本次复测）
 
 - 在 Ubuntu 24.04 Docker 测试环境中，Master、Server Agent、Client Agent 和独立 Caddy 均能启动并保持心跳；滚动升级保留了回滚容器和 SQLite 备份。
 - 已验证 Client/Server Compose 参数、SQLite WAL 持久化、节点在线状态、端口快照与冲突提示、HTTP/TCP/UDP 隧道恢复、流量统计、实时日志和 Caddy Gateway 配置同步。

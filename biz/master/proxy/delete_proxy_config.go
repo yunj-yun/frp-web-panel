@@ -2,7 +2,10 @@ package proxy
 
 import (
 	"fmt"
+	"github.com/yunj-yun/frp-web-panel/models"
 
+	v1 "github.com/fatedier/frp/pkg/config/v1"
+	"github.com/samber/lo"
 	"github.com/yunj-yun/frp-web-panel/biz/master/client"
 	"github.com/yunj-yun/frp-web-panel/common"
 	"github.com/yunj-yun/frp-web-panel/defs"
@@ -10,8 +13,6 @@ import (
 	"github.com/yunj-yun/frp-web-panel/services/app"
 	"github.com/yunj-yun/frp-web-panel/services/dao"
 	"github.com/yunj-yun/frp-web-panel/utils/logger"
-	v1 "github.com/fatedier/frp/pkg/config/v1"
-	"github.com/samber/lo"
 )
 
 func DeleteProxyConfig(c *app.Context, req *pb.DeleteProxyConfigRequest) (*pb.DeleteProxyConfigResponse, error) {
@@ -37,6 +38,13 @@ func DeleteProxyConfig(c *app.Context, req *pb.DeleteProxyConfigRequest) (*pb.De
 		return nil, fmt.Errorf("client and server not match")
 	}
 
+	old, err := q.GetProxyConfigByFilter(userInfo, &models.ProxyConfigEntity{ClientID: clientID, ServerID: serverID, Name: proxyName})
+	if err != nil {
+		return nil, err
+	}
+	if err = q.CheckGatewayBindings(userInfo, old, "", nil); err != nil {
+		return nil, err
+	}
 	oldCfg, err := cli.GetConfigContent()
 	if err != nil {
 		logger.Logger(c).WithError(err).Errorf("cannot get client config content, id: [%s]", clientID)
@@ -56,11 +64,6 @@ func DeleteProxyConfig(c *app.Context, req *pb.DeleteProxyConfigRequest) (*pb.De
 
 	if err := cli.SetConfigContent(*oldCfg); err != nil {
 		logger.Logger(c).WithError(err).Errorf("cannot set client config, id: [%s]", clientID)
-		return nil, err
-	}
-
-	if err := m.UpdateClient(userInfo, cli.ClientEntity); err != nil {
-		logger.Logger(c).WithError(err).Errorf("cannot update client, id: [%s]", clientID)
 		return nil, err
 	}
 

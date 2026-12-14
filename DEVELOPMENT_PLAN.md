@@ -6,10 +6,22 @@
 - 固定基线：`1a58b856d7de19de8669b7072872986d2fa1604a`
 - 后端：Go 1.24、Gin、GORM、SQLite WAL、gRPC/Protobuf
 - 前端：Next.js 14 Pages Router、React 18、TypeScript、Tailwind、Radix UI、React Query、Recharts、xterm
-- 部署：Master、Server、Client 和 Worker 均提供 Docker Compose；Linux FRP Agent/Caddy 使用 host 网络，Master 和 Worker 使用隔离网络
+- 部署：Master 使用 bridge，Server/Client 与 Caddy 使用 Linux host。Client 负责运行 workerd，Worker 独立容器仍是目标
 - 许可证：继承 AGPL-3.0，发布前保留版权和许可证说明
 
-当前工作顺序是先导入并验证上游，再以小的可回滚增量增加产品能力。每个增量都必须通过格式检查、单元测试、构建和必要的浏览器验收。
+上游基线已导入。第 1–10 节保留设计和验收目标，当前实现以第 11 节和[需求核对记录](./VERIFICATION.md)为准。开发时按小步提交，分别验证业务结果、界面与构建。
+
+### 本地验证顺序
+
+与 `Dockerfile.standalone` 对齐，使用 Node 20、pnpm 9.15.9 和 Go 1.24。以下命令从仓库根目录执行，适用于临时构建环境。先构建前端，`pnpm build` 会替换 `cmd/frpp/out`，Go 入口通过 `go:embed` 引入这个目录。
+
+```bash
+(cd www && pnpm install --frozen-lockfile && pnpm lint && pnpm exec tsc --noEmit && pnpm build) &&
+go test ./... &&
+go build -o /tmp/frp-panel ./cmd/frpp
+```
+
+接口变更从 `idl/` 开始，检查 `pb/` 和 `www/lib/pb/` 两套生成文件、`biz/master/handler.go` 路由及 `www/api/` 调用。节点模板在 `www/lib/consts.ts` 中生成，修改后分别校验 Server 和 Client 的 Compose。
 
 ## 1. 产品目标和首期边界
 
@@ -42,7 +54,7 @@ Master 是配置和状态的权威来源。Server/Client Agent 负责执行配�
 | Server Agent + frps | Linux host | 直接绑定公网 FRP 端口，不能同时生成 `ports:` |
 | Server Caddy | Linux host | 直接绑定 `80/tcp` 和 `443/tcp`，不能同时生成 `ports:` |
 | Client Agent + frpc | Linux host | 直接访问宿主机上的本地服务 |
-| Worker runtime | 独立 bridge/受限网络 | 默认禁止访问 Docker socket、Master 数据目录和宿主机网络 |
+| Worker runtime | 当前跟随 Client | 目标为独立受限网络，当前模板未创建独立 Worker 容器 |
 
 ### 2.2 HTTPS 路径
 
@@ -66,7 +78,7 @@ FRP `type=https` 仍作为高级/透传模式保留，但它的 TLS 通常在 Cl
 - `services/dao/`：GORM 查询、事务和分页；所有新查询补充索引和测试。
 - `idl/`、`pb/`：跨 Master/Agent 的稳定协议；字段只追加，不复用已发布字段编号。
 - `utils/`：无状态通用工具，避免把业务规则放进 utils。
-- `cmd/`：Master、Server、Client、Worker 启动入口。
+- `cmd/`：Master、Server、Client 启动入口，Worker 由 Client 管理。
 
 ### 3.2 前端
 
@@ -79,15 +91,15 @@ FRP `type=https` 仍作为高级/透传模式保留，但它的 TLS 通常在 Cl
 
 ## 4. 数据模型增量
 
-保留上游用户、节点、隧道、Worker 和统计模型，新增或扩展：
+以下名称与当前 GORM 模型对应，未落地的目标单独标注。
 
 - `node_port_snapshots`：节点、协议、监听地址、端口、进程提示、采集时间和来源。
 - `port_reservations`：节点、协议、端口、资源类型、资源 ID、预留状态和释放时间。
-- `certificates`：域名/SAN、目标 Server、ACME CA、指纹、签发/到期时间、Caddy 存储标识和状态；首期不保存私钥。
-- `certificate_jobs`：申请、续期、撤销和部署任务，含重试次数、错误、开始/结束时间。
+- `managed_certificates`：域名/SAN、目标 Server、ACME CA、指纹、签发/到期时间、Caddy 存储标识和状态；首期不保存私钥。
+- `certificate_jobs`：记录申请任务、尝试次数、错误和起止时间。续期交由 Caddy，撤销尚无完整流程。
 - `gateway_routes`：域名、监听端口、Server、FRP vhost 入口、隧道、证书和状态。
-- `traffic_daily`：隧道、自然日、入站、出站、采集时间、数据来源；按时区切日。
-- `operations_audit`：用户、动作、目标、结果、来源地址和时间。
+- `proxy_stats` 记录当前统计，`history_proxy_stats` 存放累计快照，查询时按相邻快照差值计算。
+- `operations_audit`（规划中）：用户、动作、目标、结果、来源地址和时间。
 
 所有日期范围查询使用半开区间 `[start, end)`；SQLite 开启 WAL，写入任务使用短事务，统计和列表查询使用索引与分页。
 
@@ -98,7 +110,7 @@ FRP `type=https` 仍作为高级/透传模式保留，但它的 TLS 通常在 Cl
 - 配置下发使用版本号或配置 hash，Agent 幂等应用；重复推送不能重复创建隧道或证书任务。
 - 节点心跳包含版本、架构、能力、延迟、运行状态和端口快照摘要。
 - 日志和终端使用 WebSocket/已有 RPC 流，前端订阅离开页面时必须取消；大日志使用游标和窗口限制。
-- 远程 Shell 默认关闭，开启后仍需 RBAC、审计和节点能力检查。
+- 远程 Shell 的设计目标为默认关闭。当前默认开启，可在执行终端请求的 Agent 上通过 `CLIENT_FEATURES_ENABLE_REMOTE_SHELL=false` 关闭。
 
 ## 6. 端口发现和冲突策略
 
@@ -108,7 +120,7 @@ FRP `type=https` 仍作为高级/透传模式保留，但它的 TLS 通常在 Cl
 2. `reserved`：平台已有配置或待应用配置预留的端口。
 3. `requested`：当前操作准备占用的端口。
 
-应用配置前执行“实时快照 + 平台预留”双检查，并将冲突对象返回 UI。端口扫描不能提供 OS 级锁，最终以 FRP/Caddy 启动时 bind 结果为准。无法读取进程名时不阻塞流程，只显示协议、地址、端口和采集时间。
+Agent 每 30 秒报告一次快照。Master 根据最近快照和平台预留检查冲突。进程名缺失时，Server 对照 Caddy 当前生效的通配监听地址确认共享端口。最终以实际 bind 结果为准。应用前主动刷新仍是目标。
 
 ## 7. UI/UX 和视觉规范
 
@@ -176,14 +188,32 @@ FRP `type=https` 仍作为高级/透传模式保留，但它的 TLS 通常在 Cl
 - Linux x86_64/ARM64 Worker 部署、状态、Ingress 和隔离策略。
 - 审计、告警、备份恢复、升级文档和发布镜像。
 
-## 11. 当前开发进度
+## 11. 当前实现与验证范围
+
+### 2026-12-14 本地修复版，基于 `3226c71`
+
+- Master Compose 位于 `deploy/master/`，默认发布 9000/9001。节点模板使用 `lujuya/frp-web-panel:latest` 和 `pull_policy: always`。固定版本需要手动替换镜像标签。
+- Server 创建时设置 frps 默认配置。旧记录缺少配置时，更新 frpc 会尝试补齐，仍要求 Server 具有可用地址。网关没有 HTTP 虚拟主机端口时，从 8080–8111 选择候选端口并尝试下发。
+- Master 每 30 秒处理证书队列，每 60 秒刷新状态。网关和证书共用整台 Server 的 Caddy 配置。任务成功仅说明本次同步完成，证书是否可用需检查签发状态、有效期和实际 TLS 访问。
+- 每天 03:00 归档上一日累计快照。历史查询按 Master 日历处理 `recent_days` 或 `[start_date, end_date)`，保留旧毫秒参数。当天使用最近上报的当日计数。`proxy_id` 使用历史接口返回的统计 ID，与隧道配置表主键独立。
+- 部署者已验证公网 ACME 首次签发。Caddy 自动续期，创建和更新接口拒绝显式传入 `autoRenew=false`。旧记录无需批量改库。
+- Server 模板优先加载通过验证的 autosave。Master 每分钟校验托管节点的整份配置。新增的 `caddy_cleanups` 表在证书删除或迁移时保存旧节点的同步任务，成功后清除已处理的记录。网关绑定保护覆盖隧道、证书、节点配置和 Client 重建。
+
+- 多条 HTTPS 网关路由可共用 Caddy 的 443 和 frps 的 HTTP 虚拟主机端口。按域名匹配独立 HTTP 隧道，禁止重复的域名与监听端口组合。多后端回归需核对每个域名的响应内容，详见[验收记录](./VERIFICATION.md)。
+- FRP v0.65.0 独立 HTTP 监听在进程内重载时未关闭。保留 [server 包补丁](./services/server/internal/frps/README.md) 和上游许可，升级 FRP 时重新对比并运行 `TestReloadReleasesHTTPListenerAndRestoresOnConflict`。
+- 默认运行镜像改用 Debian bookworm-slim。Worker 入口要求 Server 预先配置 `vhostHTTPPort`、`subDomainHost`。
+- 详见[修复清单](./REPAIR_PLAN.md)和[验收记录](./VERIFICATION.md)。
+
+## 12. 历史开发及远端验证记录
+
+以下为此前版本的记录，保留测试环境和结论，当前版本需按第 11 节重新核验。
 
 ### 已完成
 
 - 导入并固定上游基线，建立产品规划和开发计划。
 - 调整总览、导航和节点管理的基础界面；WireGuard 已从默认导航和 Master API 路由中移除。
 - 完成 WireGuard 代码清理：删除旧页面、协议生成文件、模型、运行时、文档和未引用的 iptables 依赖。
-- Server/Client 凭据弹层提供 Docker Compose 预览和复制；镜像标签取 Master 构建版本，开发构建回退到 `alpha`，容器参数使用数组编码。
+- Server/Client 凭据弹层提供 Docker Compose 预览和复制；早期镜像选择策略已被第 11 节的固定模板替代，容器参数使用数组编码。
 - Linux Agent 定时采集 TCP/UDP socket 快照，Master 校验节点凭据后保存最新快照；新增受租户范围保护的 `/ports` 查询页。
 - 节点镜像缺少 `ss` 时，端口扫描回退到 gopsutil 的内置连接表读取。
 - 证书中心已完成托管证书和证书任务的数据模型、SQLite 迁移、租户隔离 CRUD/API 以及前端登记、编辑、删除和申请入口；DNS 仍由用户手动配置，私钥不回传 Master。
@@ -200,22 +230,22 @@ FRP `type=https` 仍作为高级/透传模式保留，但它的 TLS 通常在 Cl
 - 已完成远端 API 验收：节点状态、端口快照、TCP/UDP 隧道创建与删除、重复端口拒绝、改名改端口、启停和高级 JSON 更新路径均正常；非法高级 JSON 被拒绝且原配置保持不变。
 - 已新增节点详情页，客户端和服务端操作菜单可进入同一上下文，集中查看心跳、Agent 版本、Compose、端口快照，并直接打开实时日志和远程终端；服务端日志/终端入口兼容 `serverID` 参数。
 
-### 本轮已完成
+### 已完成的端口预留改动
 
 - `port_reservations` 使用事务和物理节点唯一索引完成跨请求原子预留；启动回填覆盖 Server 固定监听、活动 TCP/UDP 隧道和 Gateway 端口，Caddy 的 80/443 以共享监听预留。
 - Gateway 同一 Server/端口的多域名路由共享一条预留；路由更新和删除按剩余引用数释放端口，并迁移旧的逐路由预留记录。
 - 默认 Server 初始化和配置更新会在同一事务中对账 Caddy 与 FRPS 固定端口预留。
 - Client、Shadow Client、隧道重建和客户端删除会在同一事务中按剩余活动引用释放 TCP/UDP 预留，改名和端口变更不会遗留旧锁。
-### 尚未完成
+### 当时的待验收项（公网签发已在第 11 节更新）
 
 - Caddy Agent 的配置同步、状态扫描和网关路由链路已经完成；真实 ACME 签发、续期、受浏览器信任的证书链和公网 `80/443` 验收仍需要可解析到测试 Server 的公网域名。
 - 当前代码已在远端 Linux Docker 节点构建并运行测试镜像；本机不启动服务。远端已完成滚动升级、SQLite 备份、回滚容器保留和健康检查。
 
 ### 下一增量
 
-下一步在具备公网 DNS 的 Linux Docker 环境完成 `8880 -> 443` HTTPS 路由、证书签发和续期状态的真实纵向验收；当前测试节点无公网 IP，真实 ACME 验证待条件具备后进行。
+后续以第 11 节为准。验证自动续期时对照新旧证书指纹、有效期和实际 TLS 握手，避免重复申请生产证书。
 
-### 最近验证
+### 以往验证
 
 - `go test ./...` 通过。
 - `pnpm lint`、`pnpm exec tsc --noEmit` 和 `pnpm exec next build` 通过。

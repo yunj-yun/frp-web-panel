@@ -75,5 +75,15 @@ func ListNodePortSnapshots(c *app.Context, req *pb.ListNodePortSnapshotsRequest)
 		})
 	}
 
-	return &pb.ListNodePortSnapshotsResponse{Status: &pb.Status{Code: pb.RespCode_RESP_CODE_SUCCESS, Message: "ok"}, Snapshots: result}, nil
+	var reserved []*pb.ReservedPort
+	for _, id := range req.GetServerIds() {
+		rows, err := query.ListActivePortReservations(userInfo, id, models.NodeTypeServer)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			reserved = append(reserved, &pb.ReservedPort{NodeId: id, Protocol: r.Protocol, Port: uint32(r.Port), ResourceType: r.ResourceType, ResourceId: r.ResourceID})
+		}
+	}
+	return &pb.ListNodePortSnapshotsResponse{Reservations: reserved, Status: &pb.Status{Code: pb.RespCode_RESP_CODE_SUCCESS, Message: "ok"}, Snapshots: result}, nil
 }

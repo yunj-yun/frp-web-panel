@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	v1 "github.com/fatedier/frp/pkg/config/v1"
+	"github.com/samber/lo"
 	"github.com/yunj-yun/frp-web-panel/common"
 	"github.com/yunj-yun/frp-web-panel/conf"
 	"github.com/yunj-yun/frp-web-panel/defs"
@@ -13,8 +15,6 @@ import (
 	"github.com/yunj-yun/frp-web-panel/services/rpc"
 	"github.com/yunj-yun/frp-web-panel/utils"
 	"github.com/yunj-yun/frp-web-panel/utils/logger"
-	v1 "github.com/fatedier/frp/pkg/config/v1"
-	"github.com/samber/lo"
 )
 
 func UpdateFrpsHander(c *app.Context, req *pb.UpdateFRPSRequest) (*pb.UpdateFRPSResponse, error) {
@@ -42,7 +42,35 @@ func UpdateFrpsHander(c *app.Context, req *pb.UpdateFRPSRequest) (*pb.UpdateFRPS
 		return nil, err
 	}
 
-	lo.Filter(srvCfg.HTTPPlugins, func(item v1.HTTPPluginOptions, _ int) bool {
+	routes, err := q.ListGatewayRoutesByServer(userInfo, serverID)
+	if err != nil {
+		return nil, err
+	}
+	if len(routes) > 0 {
+		old, err := srv.GetConfigContent()
+		if err != nil {
+			return nil, err
+		}
+		if old.VhostHTTPPort != srvCfg.VhostHTTPPort {
+			return nil, fmt.Errorf("vhostHTTPPort is in use by gateway %s", routes[0].Domain)
+		}
+		if old.SubDomainHost != srvCfg.SubDomainHost {
+			for _, route := range routes {
+				proxy, err := q.GetProxyConfigByID(userInfo, route.ProxyID)
+				if err != nil {
+					return nil, err
+				}
+				typed, err := proxy.GetTypedProxyConfig()
+				if err != nil {
+					return nil, err
+				}
+				if !dao.ExposesDomain(typed, srvCfg.SubDomainHost, route.Domain) {
+					return nil, fmt.Errorf("subDomainHost is in use by gateway %s", route.Domain)
+				}
+			}
+		}
+	}
+	srvCfg.HTTPPlugins = lo.Filter(srvCfg.HTTPPlugins, func(item v1.HTTPPluginOptions, _ int) bool {
 		return item.Name != defs.FRP_Plugin_Multiuser
 	})
 	srvCfg.HTTPPlugins = append(srvCfg.HTTPPlugins, conf.FRPsAuthOption(c.GetApp().GetConfig()))

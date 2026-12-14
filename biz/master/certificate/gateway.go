@@ -32,6 +32,7 @@ type gatewayRouteInput struct {
 	proxyID       uint
 	certificateID uint
 	upstreamPort  uint16
+	assignment    *models.ServerEntity
 }
 
 // ListGatewayRoutes returns routes scoped to the authenticated user's tenant.
@@ -95,8 +96,11 @@ func CreateGatewayRoute(ctx *app.Context, req *pb.CreateGatewayRouteRequest) (*p
 		UpstreamPort:  input.upstreamPort,
 		Status:        models.GatewayRouteStatusPending,
 	}
-	if err := dao.NewMutation(ctx).CreateGatewayRoute(userInfo, route); err != nil {
+	if err := dao.NewMutation(ctx).CreateGatewayRoute(userInfo, route, input.assignment); err != nil {
 		return nil, err
+	}
+	if input.assignment != nil {
+		pushFrpsConfig(ctx, input.assignment)
 	}
 	triggerGatewaySync(ctx, userInfo, route.ServerID)
 	return &pb.CreateGatewayRouteResponse{Status: successStatus(), Route: gatewayRouteToPB(route)}, nil
@@ -138,8 +142,11 @@ func UpdateGatewayRoute(ctx *app.Context, req *pb.UpdateGatewayRouteRequest) (*p
 	existing.Status = models.GatewayRouteStatusPending
 	existing.ErrorMessage = ""
 	existing.LastAppliedAt = nil
-	if err := dao.NewMutation(ctx).UpdateGatewayRoute(userInfo, existing); err != nil {
+	if err := dao.NewMutation(ctx).UpdateGatewayRoute(userInfo, existing, input.assignment); err != nil {
 		return nil, err
+	}
+	if input.assignment != nil {
+		pushFrpsConfig(ctx, input.assignment)
 	}
 	triggerGatewaySync(ctx, userInfo, existing.ServerID)
 	if oldServerID != existing.ServerID {
@@ -200,8 +207,11 @@ func SyncGatewayRoute(ctx *app.Context, req *pb.SyncGatewayRouteRequest) (*pb.Sy
 	route.Status = models.GatewayRouteStatusPending
 	route.ErrorMessage = ""
 	route.LastAppliedAt = nil
-	if err := dao.NewMutation(ctx).UpdateGatewayRoute(userInfo, route); err != nil {
+	if err := dao.NewMutation(ctx).UpdateGatewayRoute(userInfo, route, input.assignment); err != nil {
 		return nil, err
+	}
+	if input.assignment != nil {
+		pushFrpsConfig(ctx, input.assignment)
 	}
 	triggerGatewaySync(ctx, userInfo, route.ServerID)
 	return &pb.SyncGatewayRouteResponse{Status: successStatus(), Route: gatewayRouteToPB(route)}, nil
@@ -261,25 +271,10 @@ func validateGatewayRouteReferences(ctx *app.Context, userInfo models.UserInfo, 
 		// user has to do instead of surfacing the raw "config content is empty".
 		return gatewayRouteInput{}, fmt.Errorf("server %s has no frps configuration yet; save the Server configuration (it provides vhostHTTPPort) before creating a gateway route: %w", input.serverID, err)
 	}
-	if serverConfig.VhostHTTPPort <= 0 || serverConfig.VhostHTTPPort > 65535 {
-		// frp leaves vhostHTTPPort unset by design, so a Server that never had an
-		// HTTP vhost configured would block every gateway route. Assign a free
-		// port on demand and persist it, which keeps the frps config authoritative
-		// while sparing the user a round trip to the Server page.
-		assigned, assignErr := assignVhostHTTPPort(ctx, userInfo, server, serverConfig, query)
-		if assignErr != nil {
-			return gatewayRouteInput{}, assignErr
-		}
-		serverConfig.VhostHTTPPort = assigned
-	}
-	input.upstreamPort = uint16(serverConfig.VhostHTTPPort)
-	if input.listenPort == uint32(input.upstreamPort) {
-		return gatewayRouteInput{}, fmt.Errorf("listen port conflicts with server vhostHTTPPort")
-	}
 	if reserved := serverReservedPort(input.listenPort, serverConfig); reserved != "" {
 		return gatewayRouteInput{}, fmt.Errorf("listen port %d conflicts with server %s", input.listenPort, reserved)
 	}
-	if conflict, err := findObservedPortConflict(query, userInfo, input.serverID, uint16(input.listenPort)); err != nil {
+	if conflict, err := findObservedPortConflict(query, userInfo, input.serverID, uint16(input.listenPort), true); err != nil {
 		return gatewayRouteInput{}, err
 	} else if conflict != "" {
 		return gatewayRouteInput{}, fmt.Errorf("listen port %d is currently used by %s", input.listenPort, conflict)
@@ -330,6 +325,18 @@ func validateGatewayRouteReferences(ctx *app.Context, userInfo models.UserInfo, 
 	if !containsGatewayDomain(httpProxy.CustomDomains, domain) && !containsGatewaySubdomain(httpProxy.SubDomain, serverConfig.SubDomainHost, domain) {
 		return gatewayRouteInput{}, fmt.Errorf("HTTP proxy does not expose domain %q", domain)
 	}
+	if serverConfig.VhostHTTPPort <= 0 || serverConfig.VhostHTTPPort > 65535 {
+		port, err := chooseVhostHTTPPort(ctx, userInfo, server, serverConfig, query, uint16(input.listenPort))
+		if err != nil {
+			return gatewayRouteInput{}, err
+		}
+		serverConfig.VhostHTTPPort = port
+		if err := server.SetConfigContent(serverConfig); err != nil {
+			return gatewayRouteInput{}, err
+		}
+		input.assignment = server
+	}
+	input.upstreamPort = uint16(serverConfig.VhostHTTPPort)
 	return input, nil
 }
 
@@ -337,7 +344,7 @@ func serverReservedPort(port uint32, config *v1.ServerConfig) string {
 	return models.FRPServerPortReservationConflict(config, "tcp", uint16(port))
 }
 
-func findObservedPortConflict(query dao.PortSnapshotQuery, userInfo models.UserInfo, serverID string, port uint16) (string, error) {
+func findObservedPortConflict(query dao.PortSnapshotQuery, userInfo models.UserInfo, serverID string, port uint16, shareCaddy bool) (string, error) {
 	if query == nil || port == 0 {
 		return "", nil
 	}
@@ -365,12 +372,12 @@ func findObservedPortConflict(query dao.PortSnapshotQuery, userInfo models.UserI
 			continue
 		}
 		process := strings.TrimSpace(socket.Process)
-		if process == "" || !strings.Contains(strings.ToLower(process), "caddy") {
+		if process == "" || !strings.EqualFold(process, "caddy") {
 			allCaddy = false
 		}
 		observed = append(observed, fmt.Sprintf("%s %s:%d", socket.Protocol, socket.Address, socket.Port))
 	}
-	if len(observed) == 0 || ((port == models.CaddyHTTPPort || port == models.CaddyHTTPSPort) && allCaddy) {
+	if len(observed) == 0 || (shareCaddy && allCaddy) {
 		return "", nil
 	}
 	return strings.Join(observed, ", "), nil
@@ -400,15 +407,22 @@ const defaultVhostHTTPPort = 8080
 // vhostPortCandidates is how many sequential ports to probe before giving up.
 const vhostPortCandidates = 32
 
-// assignVhostHTTPPort picks a free TCP port for frps' HTTP vhost listener,
-// persists it into the Server's frps configuration, and returns it. The port
-// must not collide with Caddy's public listeners, another frps listener, an
-// existing gateway route, or a socket the node is observed to be listening on.
-func assignVhostHTTPPort(ctx *app.Context, userInfo models.UserInfo, server *models.ServerEntity, config *v1.ServerConfig, query dao.PortSnapshotQuery) (int, error) {
+// Only select a candidate. The route transaction owns all mutations.
+func chooseVhostHTTPPort(ctx *app.Context, userInfo models.UserInfo, server *models.ServerEntity, config *v1.ServerConfig, query dao.PortSnapshotQuery, listen uint16) (int, error) {
 	if ctx == nil || server == nil || config == nil {
 		return 0, fmt.Errorf("server configuration is required to assign vhostHTTPPort")
 	}
 	usedGatewayPorts := make(map[uint16]struct{})
+	usedGatewayPorts[listen] = struct{}{}
+	reserved, err := dao.NewQuery(ctx).ListActivePortReservations(userInfo, server.ServerID, models.NodeTypeServer)
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range reserved {
+		if r.Protocol == "tcp" {
+			usedGatewayPorts[r.Port] = struct{}{}
+		}
+	}
 	routes, err := dao.NewQuery(ctx).ListGatewayRoutesByServer(userInfo, server.ServerID)
 	if err != nil {
 		return 0, fmt.Errorf("list gateway routes for vhostHTTPPort assignment: %w", err)
@@ -427,23 +441,11 @@ func assignVhostHTTPPort(ctx *app.Context, userInfo models.UserInfo, server *mod
 		if _, taken := usedGatewayPorts[candidate]; taken {
 			continue
 		}
-		if conflict, err := findObservedPortConflict(query, userInfo, server.ServerID, candidate); err != nil {
+		if conflict, err := findObservedPortConflict(query, userInfo, server.ServerID, candidate, false); err != nil {
 			return 0, err
 		} else if conflict != "" {
 			continue
 		}
-		config.VhostHTTPPort = port
-		if err := server.SetConfigContent(config); err != nil {
-			return 0, fmt.Errorf("store assigned vhostHTTPPort: %w", err)
-		}
-		if err := dao.NewMutation(ctx).UpdateServer(userInfo, server); err != nil {
-			return 0, fmt.Errorf("persist assigned vhostHTTPPort: %w", err)
-		}
-		// frps only listens on the new vhost port after it reloads its config, so
-		// push it to the Agent now. Without this the gateway would point Caddy at
-		// a port nothing is bound to.
-		pushFrpsConfig(ctx, server)
-		logger.Logger(ctx).Infof("assigned vhostHTTPPort %d to server %s", port, server.ServerID)
 		return port, nil
 	}
 	return 0, fmt.Errorf("no free port found for vhostHTTPPort in range %d-%d; set it manually on the Server page", defaultVhostHTTPPort, defaultVhostHTTPPort+vhostPortCandidates-1)

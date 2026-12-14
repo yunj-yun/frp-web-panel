@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { useRouter } from 'next/router'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, Copy, RefreshCw, Server, Terminal, ScrollText, RadioTower } from 'lucide-react'
+import { Activity, Download, Copy, RefreshCw, Server, Terminal, ScrollText, RadioTower } from 'lucide-react'
 import { Providers } from '@/components/providers'
 import { RootLayout } from '@/components/layout'
 import { Header } from '@/components/header'
@@ -88,6 +88,15 @@ function NodeDetailContent() {
     })
   }
 
+  const downloadCompose = () => {
+    const url = URL.createObjectURL(new Blob([compose], { type: 'application/yaml' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'docker-compose.yml'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
   const handleCopyCompose = async () => {
     if (await copyText(compose)) {
       toast.success(t('nodeDetail.copied'))
@@ -165,9 +174,17 @@ function NodeDetailContent() {
                     <details className="rounded-md border p-3">
                       <summary className="cursor-pointer text-sm font-medium">Docker Compose</summary>
                       {compose ? <>
+                        <p className="mt-2 text-sm text-muted-foreground">{t('nodeDetail.preflight')}</p>
+                        <Button size="sm" variant="outline" className="mt-2" onClick={async () => {
+                          if (await copyText('ss -H -ltnup')) toast.success(t('nodeDetail.copied'))
+                          else toast.error(t('common.failed'))
+                        }}><Copy className="size-4" />ss -H -ltnup</Button>
                         <pre className="mt-3 max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap break-all">{compose}</pre>
                         <Button size="sm" variant="outline" className="mt-2" onClick={() => void handleCopyCompose()}>
                           <Copy className="size-4" />{t('nodeDetail.copyCompose')}
+                        </Button>
+                        <Button size="sm" variant="outline" className="mt-2 ml-2" onClick={downloadCompose}>
+                          <Download className="size-4" />{t('nodeDetail.downloadCompose')}
                         </Button>
                       </> : <p className="mt-3 text-sm text-muted-foreground">{t('nodeDetail.composeUnavailable')}</p>}
                     </details>

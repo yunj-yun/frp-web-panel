@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/yunj-yun/frp-web-panel/models"
 	"github.com/samber/lo"
+	"github.com/yunj-yun/frp-web-panel/models"
 	"gorm.io/gorm"
 )
 
@@ -200,6 +200,9 @@ func (m *clientMutation) DeleteClient(userInfo models.UserInfo, clientID string)
 		refs := make([]proxyPortReservationRef, 0, len(proxies))
 		for _, proxy := range proxies {
 			if proxy != nil && proxy.ProxyConfigEntity != nil {
+				if err := checkGatewayBindings(tx, userInfo, proxy, "", nil); err != nil {
+					return err
+				}
 				if protocol, port, ok := proxyRemotePortForReservation(proxy); ok {
 					refs = append(refs, proxyPortReservationRef{
 						nodeID: proxy.ServerID, nodeType: models.NodeTypeServer, protocol: protocol,

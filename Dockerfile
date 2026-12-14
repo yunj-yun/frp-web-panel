@@ -1,9 +1,8 @@
-FROM alpine
+FROM debian:bookworm-slim
 
 ARG ARCH
 
-RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.tuna.tsinghua.edu.cn/g' /etc/apk/repositories && \
-	apk update --no-cache && apk --no-cache add curl bash sqlite
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates tzdata iproute2 curl bash sqlite3 libstdc++6 && rm -rf /var/lib/apt/lists/*
 
 ENV TZ Asia/Shanghai
 

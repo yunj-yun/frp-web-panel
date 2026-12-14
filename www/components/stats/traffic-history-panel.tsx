@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CalendarDays, RefreshCw } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useQuery } from '@tanstack/react-query'
@@ -44,40 +44,39 @@ export function TrafficHistoryPanel({ clientID }: { clientID?: string }) {
   const [customStart, setCustomStart] = useState(dateInputValue(new Date(today.getTime() - 6 * 86400000)))
   const [customEnd, setCustomEnd] = useState(dateInputValue(today))
 
+  const [server, setServer] = useState('')
+  const [proxy, setProxy] = useState('')
+  useEffect(() => {
+    setServer('')
+    setProxy('')
+  }, [clientID, preset, customStart, customEnd])
+
   const range = useMemo(() => {
-    if (preset === 'custom') {
-      const start = dateFromInput(customStart)
-      const end = dateFromInput(customEnd)
-      if (start && end) {
-        const exclusiveEnd = new Date(end)
-        exclusiveEnd.setDate(exclusiveEnd.getDate() + 1)
-        return { start, end: exclusiveEnd }
-      }
-    }
-    const end = startOfDay(new Date())
-    const days = Number(preset) || 7
-    const start = new Date(end)
-    start.setDate(start.getDate() - days + 1)
-    const exclusiveEnd = new Date(end)
-    exclusiveEnd.setDate(exclusiveEnd.getDate() + 1)
-    return { start, end: exclusiveEnd }
+    if (preset !== 'custom') return { recentDays: Number(preset) }
+    const start = dateFromInput(customStart)
+    const end = dateFromInput(customEnd)
+    if (!start || !end || start > end) return undefined
+    end.setDate(end.getDate() + 1)
+    start.setDate(start.getDate() + 366)
+    if (end > start) return undefined
+    return { startDate: customStart, endDate: dateInputValue(end) }
   }, [customEnd, customStart, preset])
 
   const historyQuery = useQuery({
-    queryKey: ['trafficHistory', clientID, preset, range.start.getTime(), range.end.getTime()],
-    queryFn: () => listTrafficHistory(ListTrafficHistoryRequest.create({
-      clientId: clientID,
-      startAt: BigInt(range.start.getTime()),
-      endAt: BigInt(range.end.getTime()),
-    })),
-    enabled: Boolean(clientID),
+    queryKey: ['trafficHistory', clientID, range],
+    queryFn: () => listTrafficHistory(ListTrafficHistoryRequest.create({ clientId: clientID, ...range })),
+    enabled: Boolean(clientID && range),
   })
 
+  const items = historyQuery.data?.items
+  const servers = Array.from(new Set(items?.map((item) => item.serverId)))
+  const proxies = new Map(items?.filter((item) => !server || item.serverId === server)
+    .map((item) => [String(item.proxyId), item.name]))
   const chartData = useMemo(() => {
     const grouped = new Map<number, { timestamp: number; trafficIn: number; trafficOut: number }>()
-    for (const item of historyQuery.data?.items ?? []) {
-      const timestamp = Number(item.statAt)
-      const key = new Date(timestamp).setHours(0, 0, 0, 0)
+    for (const item of items ?? []) {
+      if ((server && item.serverId !== server) || (proxy && String(item.proxyId) !== proxy)) continue
+      const key = dateFromInput(item.statDay)?.getTime() ?? startOfDay(new Date(Number(item.statAt))).getTime()
       const current = grouped.get(key) ?? { timestamp: key, trafficIn: 0, trafficOut: 0 }
       current.trafficIn += Number(item.trafficIn)
       current.trafficOut += Number(item.trafficOut)
@@ -85,10 +84,10 @@ export function TrafficHistoryPanel({ clientID }: { clientID?: string }) {
     }
     return Array.from(grouped.values()).sort((left, right) => left.timestamp - right.timestamp)
       .map((item) => ({ ...item, label: formatChartDate(item.timestamp, i18n.language) }))
-  }, [historyQuery.data?.items, i18n.language])
+  }, [items, server, proxy, i18n.language])
 
-  const totalIn = Number(historyQuery.data?.totalTrafficIn ?? 0n)
-  const totalOut = Number(historyQuery.data?.totalTrafficOut ?? 0n)
+  const totalIn = chartData.reduce((sum, row) => sum + row.trafficIn, 0)
+  const totalOut = chartData.reduce((sum, row) => sum + row.trafficOut, 0)
   const hasCustomRange = preset === 'custom'
 
   return (
@@ -109,7 +108,7 @@ export function TrafficHistoryPanel({ clientID }: { clientID?: string }) {
               <SelectItem value="custom">{t('traffic.historyRange.custom')}</SelectItem>
             </SelectContent>
           </Select>
-          <Button variant="outline" size="icon" onClick={() => void historyQuery.refetch()} disabled={!clientID || historyQuery.isFetching} title={t('refresh.data')}>
+          <Button variant="outline" size="icon" onClick={() => void historyQuery.refetch()} disabled={!range || !clientID || historyQuery.isFetching} title={t('refresh.data')}>
             <RefreshCw className={historyQuery.isFetching ? 'animate-spin' : ''} />
           </Button>
         </div>
@@ -127,7 +126,23 @@ export function TrafficHistoryPanel({ clientID }: { clientID?: string }) {
             </label>
           </div>
         )}
-        {!clientID ? (
+        {items && items.length > 0 && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <select className="min-w-0 rounded-md border bg-background p-2 text-sm" aria-label={t('traffic.historyRange.servers')}
+              value={server} onChange={(e) => { setServer(e.target.value); setProxy('') }}>
+              <option value="">{t('traffic.historyRange.servers')}</option>
+              {servers.map((id) => <option key={id} value={id}>{id}</option>)}
+            </select>
+            <select className="min-w-0 rounded-md border bg-background p-2 text-sm" aria-label={t('traffic.historyRange.proxies')}
+              value={proxy} onChange={(e) => setProxy(e.target.value)}>
+              <option value="">{t('traffic.historyRange.proxies')}</option>
+              {Array.from(proxies, ([id, name]) => <option key={id} value={id}>{name} (#{id})</option>)}
+            </select>
+          </div>
+        )}
+        {!range ? (
+          <p className="text-sm text-destructive">{t('traffic.historyRange.invalidRange')}</p>
+        ) : !clientID ? (
           <div className="flex min-h-40 items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">{t('traffic.historyRange.selectClient')}</div>
         ) : historyQuery.isError ? (
           <div className="flex min-h-40 items-center justify-center rounded-md border border-dashed text-sm text-destructive">{t('traffic.historyRange.loadFailed')}</div>

@@ -88,3 +88,26 @@ func TestNewAdminClientRejectsInvalidURL(t *testing.T) {
 		t.Fatal("invalid URL was accepted")
 	}
 }
+
+func TestReconciliationSkipsEquivalentConfig(t *testing.T) {
+	const live = `{"apps":{"http":{"servers":{"web":{"listen":[":443","127.0.0.1:8880"]}}}}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/config/":
+			fmt.Fprint(w, live)
+		case "/adapt":
+			fmt.Fprintf(w, `{"result":%s,"warnings":[]}`, live)
+		default:
+			t.Errorf("unexpected reload %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	c, _ := NewAdminClient(srv.URL, nil)
+	if err := c.Apply(context.Background(), []byte("demo.test {}")); err != nil {
+		t.Fatal(err)
+	}
+	ports, err := c.HTTPListeners(context.Background())
+	if err != nil || !ports[443] || ports[8880] || ports[80] {
+		t.Fatal(ports, err)
+	}
+}

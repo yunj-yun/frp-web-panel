@@ -5,17 +5,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yunj-yun/frp-web-panel/models"
-	"github.com/yunj-yun/frp-web-panel/pb"
-	"github.com/yunj-yun/frp-web-panel/utils"
 	v1 "github.com/fatedier/frp/pkg/config/v1"
 	"github.com/samber/lo"
 	"github.com/sourcegraph/conc/pool"
+	"github.com/yunj-yun/frp-web-panel/models"
+	"github.com/yunj-yun/frp-web-panel/pb"
+	"github.com/yunj-yun/frp-web-panel/utils"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 type ProxyQuery interface {
+	CheckGatewayBindings(models.UserInfo, *models.ProxyConfig, string, *v1.TypedProxyConfig) error
 	GetProxyStatsByClientID(userInfo models.UserInfo, clientID string) ([]*models.ProxyStatsEntity, error)
 	GetProxyStatsByServerID(userInfo models.UserInfo, serverID string) ([]*models.ProxyStatsEntity, error)
 	AdminGetTenantProxyStats(tenantID int) ([]*models.ProxyStatsEntity, error)
@@ -295,6 +296,21 @@ func (m *proxyMutation) RebuildProxyConfigFromClient(userInfo models.UserInfo, c
 			userInfo.GetUserID(), userInfo.GetTenantID(), client.ClientID).Find(&oldConfigs).Error; err != nil {
 			return err
 		}
+		byName := map[string]*v1.TypedProxyConfig{}
+		for i := range pxyCfgs {
+			if base := pxyCfgs[i].GetBaseConfig(); base != nil {
+				byName[base.Name] = &pxyCfgs[i]
+			}
+		}
+		for _, old := range oldConfigs {
+			if err := checkGatewayBindings(tx, userInfo, old, client.ServerID, byName[old.Name]); err != nil {
+				return err
+			}
+		}
+		// Persist the client and rebuilt proxies together after checking bindings.
+		if err := tx.Where("user_id=? AND tenant_id=?", userInfo.GetUserID(), userInfo.GetTenantID()).Save(client).Error; err != nil {
+			return err
+		}
 		oldRefs := make([]proxyPortReservationRef, 0, len(oldConfigs))
 		for _, old := range oldConfigs {
 			if old != nil && old.ProxyConfigEntity != nil {
@@ -316,6 +332,7 @@ func (m *proxyMutation) RebuildProxyConfigFromClient(userInfo models.UserInfo, c
 			for _, old := range oldConfigs {
 				if old != nil && old.Name == pxyCfg.GetBaseConfig().Name && old.Model != nil {
 					proxyCfg.Model = old.Model
+					proxyCfg.WorkerID = old.WorkerID
 					break
 				}
 			}
@@ -647,6 +664,10 @@ func (m *proxyMutation) CreateProxyConfig(userInfo models.UserInfo, proxyCfg *mo
 	proxyCfg.UserID = userInfo.GetUserID()
 	proxyCfg.TenantID = userInfo.GetTenantID()
 	return db.Create(&models.ProxyConfig{ProxyConfigEntity: proxyCfg}).Error
+}
+
+func (q *proxyQuery) CheckGatewayBindings(user models.UserInfo, old *models.ProxyConfig, serverID string, next *v1.TypedProxyConfig) error {
+	return checkGatewayBindings(q.ctx.GetApp().GetDBManager().GetDefaultDB(), user, old, serverID, next)
 }
 
 func (m *proxyMutation) UpdateProxyConfig(userInfo models.UserInfo, proxyCfg *models.ProxyConfig) error {

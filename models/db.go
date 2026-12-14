@@ -30,7 +30,7 @@ func (dbm *dbManagerImpl) Init() {
 			if err := db.AutoMigrate(&Cert{}); err != nil {
 				logger.Logger(ctx).WithError(err).Fatalf("cannot init db table [%s]", (&Cert{}).TableName())
 			}
-			if err := db.AutoMigrate(&ManagedCertificate{}, &CertificateJob{}); err != nil {
+			if err := db.AutoMigrate(&ManagedCertificate{}, &CertificateJob{}, &CaddyCleanup{}); err != nil {
 				logger.Logger(ctx).WithError(err).Fatalf("cannot init certificate management tables")
 			}
 			if err := db.AutoMigrate(&GatewayRoute{}); err != nil {

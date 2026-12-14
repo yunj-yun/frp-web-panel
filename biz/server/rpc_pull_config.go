@@ -2,8 +2,12 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"reflect"
+	"sync"
 
+	v1 "github.com/fatedier/frp/pkg/config/v1"
+	"github.com/samber/lo"
 	"github.com/yunj-yun/frp-web-panel/conf"
 	"github.com/yunj-yun/frp-web-panel/defs"
 	"github.com/yunj-yun/frp-web-panel/pb"
@@ -11,8 +15,6 @@ import (
 	"github.com/yunj-yun/frp-web-panel/services/server"
 	"github.com/yunj-yun/frp-web-panel/utils"
 	"github.com/yunj-yun/frp-web-panel/utils/logger"
-	v1 "github.com/fatedier/frp/pkg/config/v1"
-	"github.com/samber/lo"
 )
 
 func PullConfig(appInstance app.Application, serverID, serverSecret string) error {
@@ -43,25 +45,41 @@ func PullConfig(appInstance app.Application, serverID, serverSecret string) erro
 		return err
 	}
 
-	ctrl := appInstance.GetServerController()
-
 	InjectAuthPlugin(ctx, s)
+	return applyFrpsConfig(appInstance.GetServerController(), serverID, s)
+}
 
-	if t := ctrl.Get(serverID); t != nil {
-		if !reflect.DeepEqual(t.GetCommonCfg(), s) {
-			t.Stop()
-			ctrl.Delete(serverID)
-			logger.Logger(ctx).Infof("server %s config changed, will recreate it", serverID)
-		} else {
-			logger.Logger(ctx).Infof("server %s config not changed", serverID)
+// RPC updates and periodic pulls can race for the same listener.
+var reloadMu sync.Mutex
+
+func applyFrpsConfig(ctrl app.ServerController, id string, cfg *v1.ServerConfig) error {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
+	cfg.Complete()
+	old := ctrl.Get(id)
+	if old != nil {
+		if reflect.DeepEqual(old.GetCommonCfg(), cfg) {
 			return nil
 		}
+		ctrl.Delete(id)
 	}
-
-	ctrl.Add(serverID, server.NewServerHandler(s))
-	ctrl.Run(serverID)
-
-	logger.Logger(ctx).Infof("pull server config success, serverID: [%s]", serverID)
+	start := func(config *v1.ServerConfig) error {
+		handler, err := server.NewServerHandler(config)
+		if err != nil {
+			return err
+		}
+		ctrl.Add(id, handler)
+		ctrl.Run(id)
+		return nil
+	}
+	if err := start(cfg); err != nil {
+		if old != nil {
+			if restoreErr := start(old.GetCommonCfg()); restoreErr != nil {
+				return fmt.Errorf("reload frps: %w, restore previous config: %v", err, restoreErr)
+			}
+		}
+		return fmt.Errorf("reload frps: %w", err)
+	}
 	return nil
 }
 

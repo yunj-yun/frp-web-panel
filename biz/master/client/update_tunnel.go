@@ -190,11 +190,6 @@ func UpdateFrpcHander(c *app.Context, req *pb.UpdateFRPCRequest) (*pb.UpdateFRPC
 		cli.Comment = req.GetComment()
 	}
 
-	if err := m.UpdateClient(userInfo, cli); err != nil {
-		logger.Logger(c).WithError(err).Errorf("cannot update client, id: [%s]", cli.ClientID)
-		return nil, err
-	}
-
 	if err := m.RebuildProxyConfigFromClient(userInfo, &models.Client{ClientEntity: cli}); err != nil {
 		logger.Logger(c).WithError(err).Errorf("cannot rebuild proxy config from client, id: [%s]", cli.ClientID)
 		return nil, err

@@ -4,13 +4,13 @@ import (
 	"context"
 	"sync"
 
-	"github.com/yunj-yun/frp-web-panel/services/app"
-	"github.com/yunj-yun/frp-web-panel/utils/logger"
 	v1 "github.com/fatedier/frp/pkg/config/v1"
 	"github.com/fatedier/frp/pkg/config/v1/validation"
 	"github.com/fatedier/frp/pkg/metrics/mem"
-	"github.com/fatedier/frp/server"
 	"github.com/sourcegraph/conc"
+	"github.com/yunj-yun/frp-web-panel/services/app"
+	server "github.com/yunj-yun/frp-web-panel/services/server/internal/frps"
+	"github.com/yunj-yun/frp-web-panel/utils/logger"
 )
 
 type serverImpl struct {
@@ -19,7 +19,7 @@ type serverImpl struct {
 	firstSync sync.Once
 }
 
-func NewServerHandler(svrCfg *v1.ServerConfig) app.ServerHandler {
+func NewServerHandler(svrCfg *v1.ServerConfig) (app.ServerHandler, error) {
 	svrCfg.Complete()
 	ctx := context.Background()
 
@@ -28,13 +28,13 @@ func NewServerHandler(svrCfg *v1.ServerConfig) app.ServerHandler {
 		logger.Logger(ctx).WithError(err).Warnf("validate server config warning: %+v", warning)
 	}
 	if err != nil {
-		logger.Logger(ctx).Panic(err)
+		return nil, err
 	}
 
 	var svr *server.Service
 
 	if svr, err = server.NewService(svrCfg); err != nil {
-		logger.Logger(ctx).WithError(err).Panic("cannot create server, exit and restart")
+		return nil, err
 	}
 
 	logger.Logger(ctx).Debug("create server service")
@@ -43,7 +43,7 @@ func NewServerHandler(svrCfg *v1.ServerConfig) app.ServerHandler {
 		srv:       svr,
 		Common:    svrCfg,
 		firstSync: sync.Once{},
-	}
+	}, nil
 }
 
 func (s *serverImpl) Run() {

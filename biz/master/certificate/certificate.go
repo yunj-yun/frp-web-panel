@@ -74,8 +74,8 @@ func CreateManagedCertificate(ctx *app.Context, req *pb.CreateManagedCertificate
 		return nil, fmt.Errorf("certificate name is too long")
 	}
 	autoRenew := true
-	if req.AutoRenew != nil {
-		autoRenew = req.GetAutoRenew()
+	if req.AutoRenew != nil && !req.GetAutoRenew() {
+		return nil, fmt.Errorf("Caddy manages certificate renewal automatically and cannot disable it per certificate")
 	}
 	record := &models.ManagedCertificate{
 		Name:          name,
@@ -128,11 +128,20 @@ func UpdateManagedCertificate(ctx *app.Context, req *pb.UpdateManagedCertificate
 	if len(name) > 128 {
 		return nil, fmt.Errorf("certificate name is too long")
 	}
-	autoRenew := existing.AutoRenew
-	if req.AutoRenew != nil {
-		autoRenew = req.GetAutoRenew()
+	autoRenew := true
+	if req.AutoRenew != nil && !req.GetAutoRenew() {
+		return nil, fmt.Errorf("Caddy manages certificate renewal automatically and cannot disable it per certificate")
 	}
 	oldServerID := existing.ServerID
+	routes, err := query.ListGatewayRoutesByServer(userInfo, oldServerID)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range routes {
+		if r.CertificateID == existing.ID && (oldServerID != serverID || !certificateCoversDomain(&models.ManagedCertificate{Domains: domains, PrimaryDomain: primaryDomain}, r.Domain)) {
+			return nil, fmt.Errorf("certificate is bound to gateway %s, change that route first", r.Domain)
+		}
+	}
 	existing.Name = name
 	existing.Domains = domains
 	existing.PrimaryDomain = primaryDomain

@@ -94,7 +94,7 @@ export const TypedProxyForm: React.FC<ProxyFormProps> = ({
           enablePreview={enablePreview}
         />
       )}
-      {defaultProxyConfig.type === 'http' && serverID && clientID && (
+      {(defaultProxyConfig.type === 'http' || defaultProxyConfig.type === 'https') && serverID && clientID && (
         <HTTPProxyForm
           defaultProxyConfig={defaultProxyConfig}
           proxyName={proxyName}
@@ -450,6 +450,7 @@ export const HTTPProxyForm: React.FC<ProxyFormProps> = ({
   setClientProxyConfigs,
   enablePreview,
 }) => {
+  const passthrough = defaultProxyConfig?.type === 'https'
   const defaultConfig = defaultProxyConfig as HTTPProxyConfig
   const [timeoutID, setTimeoutID] = useState<NodeJS.Timeout | undefined>()
   const [moreSettings, setMoreSettings] = useState(false)
@@ -479,14 +480,19 @@ export const HTTPProxyForm: React.FC<ProxyFormProps> = ({
       ...defaultConfig,
       ...values,
       plugin: usePlugin ? pluginConfig : undefined,
-      type: 'http',
+      type: passthrough ? 'https' : 'http',
       name: proxyName,
-    } as HTTPProxyConfig
+    } as TypedProxyConfig
+    if (passthrough) {
+      for (const field of ['locations', 'httpUser', 'httpPassword', 'hostHeaderRewrite', 'requestHeaders', 'responseHeaders', 'routeByHTTPUser']) {
+        Reflect.deleteProperty(cfgToSubmit, field)
+      }
+    }
     if (!TypedProxyConfigValid(cfgToSubmit)) {
       toast.error('Invalid configuration')
       return
     }
-    if (!values.customDomains && !values.subdomain) {
+    if (!values.customDomains?.length && !values.subdomain) {
       toast.error('Please provide a subdomain or custom domains')
       return
     }
@@ -576,13 +582,13 @@ export const HTTPProxyForm: React.FC<ProxyFormProps> = ({
         {usePlugin ? (
           <PluginConfigForm defaultPluginConfig={pluginConfig} setPluginConfig={setPluginConfig} />
         ) : null}
-        <SwitchWithLabel
+        {passthrough ? <FormDescription>{t('proxy.form.https_hint')}</FormDescription> : <SwitchWithLabel
           name="moreSettings"
           label={t('proxy.form.more_settings')}
           defaultValue={moreSettings}
           setValue={setMoreSettings}
-        />
-        {moreSettings && (
+        />}
+        {!passthrough && moreSettings && (
           <div className="p-4 space-y-4 border rounded-md">
             <StringArrayField
               name="locations"

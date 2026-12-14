@@ -163,6 +163,31 @@ export interface ListNodePortSnapshotsRequest {
     serverIds: string[];
 }
 /**
+ * @generated from protobuf message api_master.ReservedPort
+ */
+export interface ReservedPort {
+    /**
+     * @generated from protobuf field: string node_id = 1;
+     */
+    nodeId: string;
+    /**
+     * @generated from protobuf field: string protocol = 2;
+     */
+    protocol: string;
+    /**
+     * @generated from protobuf field: uint32 port = 3;
+     */
+    port: number;
+    /**
+     * @generated from protobuf field: string resource_type = 4;
+     */
+    resourceType: string;
+    /**
+     * @generated from protobuf field: string resource_id = 5;
+     */
+    resourceId: string;
+}
+/**
  * @generated from protobuf message api_master.ListNodePortSnapshotsResponse
  */
 export interface ListNodePortSnapshotsResponse {
@@ -174,6 +199,10 @@ export interface ListNodePortSnapshotsResponse {
      * @generated from protobuf field: repeated api_master.NodePortSnapshot snapshots = 2;
      */
     snapshots: NodePortSnapshot[];
+    /**
+     * @generated from protobuf field: repeated api_master.ReservedPort reservations = 3;
+     */
+    reservations: ReservedPort[];
 }
 /**
  * @generated from protobuf message api_master.GetClientCertRequest
@@ -666,16 +695,97 @@ class ListNodePortSnapshotsRequest$Type extends MessageType<ListNodePortSnapshot
  */
 export const ListNodePortSnapshotsRequest = new ListNodePortSnapshotsRequest$Type();
 // @generated message type with reflection information, may provide speed optimized methods
+class ReservedPort$Type extends MessageType<ReservedPort> {
+    constructor() {
+        super("api_master.ReservedPort", [
+            { no: 1, name: "node_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 2, name: "protocol", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 3, name: "port", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 4, name: "resource_type", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 5, name: "resource_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<ReservedPort>): ReservedPort {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.nodeId = "";
+        message.protocol = "";
+        message.port = 0;
+        message.resourceType = "";
+        message.resourceId = "";
+        if (value !== undefined)
+            reflectionMergePartial<ReservedPort>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ReservedPort): ReservedPort {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* string node_id */ 1:
+                    message.nodeId = reader.string();
+                    break;
+                case /* string protocol */ 2:
+                    message.protocol = reader.string();
+                    break;
+                case /* uint32 port */ 3:
+                    message.port = reader.uint32();
+                    break;
+                case /* string resource_type */ 4:
+                    message.resourceType = reader.string();
+                    break;
+                case /* string resource_id */ 5:
+                    message.resourceId = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ReservedPort, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* string node_id = 1; */
+        if (message.nodeId !== "")
+            writer.tag(1, WireType.LengthDelimited).string(message.nodeId);
+        /* string protocol = 2; */
+        if (message.protocol !== "")
+            writer.tag(2, WireType.LengthDelimited).string(message.protocol);
+        /* uint32 port = 3; */
+        if (message.port !== 0)
+            writer.tag(3, WireType.Varint).uint32(message.port);
+        /* string resource_type = 4; */
+        if (message.resourceType !== "")
+            writer.tag(4, WireType.LengthDelimited).string(message.resourceType);
+        /* string resource_id = 5; */
+        if (message.resourceId !== "")
+            writer.tag(5, WireType.LengthDelimited).string(message.resourceId);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message api_master.ReservedPort
+ */
+export const ReservedPort = new ReservedPort$Type();
+// @generated message type with reflection information, may provide speed optimized methods
 class ListNodePortSnapshotsResponse$Type extends MessageType<ListNodePortSnapshotsResponse> {
     constructor() {
         super("api_master.ListNodePortSnapshotsResponse", [
             { no: 1, name: "status", kind: "message", T: () => Status },
-            { no: 2, name: "snapshots", kind: "message", repeat: 1 /*RepeatType.PACKED*/, T: () => NodePortSnapshot }
+            { no: 2, name: "snapshots", kind: "message", repeat: 1 /*RepeatType.PACKED*/, T: () => NodePortSnapshot },
+            { no: 3, name: "reservations", kind: "message", repeat: 1 /*RepeatType.PACKED*/, T: () => ReservedPort }
         ]);
     }
     create(value?: PartialMessage<ListNodePortSnapshotsResponse>): ListNodePortSnapshotsResponse {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.snapshots = [];
+        message.reservations = [];
         if (value !== undefined)
             reflectionMergePartial<ListNodePortSnapshotsResponse>(this, message, value);
         return message;
@@ -690,6 +800,9 @@ class ListNodePortSnapshotsResponse$Type extends MessageType<ListNodePortSnapsho
                     break;
                 case /* repeated api_master.NodePortSnapshot snapshots */ 2:
                     message.snapshots.push(NodePortSnapshot.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                case /* repeated api_master.ReservedPort reservations */ 3:
+                    message.reservations.push(ReservedPort.internalBinaryRead(reader, reader.uint32(), options));
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -709,6 +822,9 @@ class ListNodePortSnapshotsResponse$Type extends MessageType<ListNodePortSnapsho
         /* repeated api_master.NodePortSnapshot snapshots = 2; */
         for (let i = 0; i < message.snapshots.length; i++)
             NodePortSnapshot.internalBinaryWrite(message.snapshots[i], writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        /* repeated api_master.ReservedPort reservations = 3; */
+        for (let i = 0; i < message.reservations.length; i++)
+            ReservedPort.internalBinaryWrite(message.reservations[i], writer.tag(3, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

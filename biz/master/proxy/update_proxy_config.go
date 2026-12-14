@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"strings"
 
+	v1 "github.com/fatedier/frp/pkg/config/v1"
+	"github.com/fatedier/frp/pkg/msg"
+	"github.com/samber/lo"
 	"github.com/yunj-yun/frp-web-panel/biz/master/client"
 	"github.com/yunj-yun/frp-web-panel/common"
 	"github.com/yunj-yun/frp-web-panel/defs"
@@ -13,9 +16,6 @@ import (
 	"github.com/yunj-yun/frp-web-panel/services/dao"
 	"github.com/yunj-yun/frp-web-panel/utils"
 	"github.com/yunj-yun/frp-web-panel/utils/logger"
-	v1 "github.com/fatedier/frp/pkg/config/v1"
-	"github.com/fatedier/frp/pkg/msg"
-	"github.com/samber/lo"
 )
 
 func UpdateProxyConfig(c *app.Context, req *pb.UpdateProxyConfigRequest) (*pb.UpdateProxyConfigResponse, error) {
@@ -100,6 +100,9 @@ func UpdateProxyConfig(c *app.Context, req *pb.UpdateProxyConfigRequest) (*pb.Up
 	oldProxyCfg, err := q.GetProxyConfigByOriginClientIDAndName(userInfo, originClientID, oldProxyName)
 	if err != nil {
 		logger.Logger(c).WithError(err).Errorf("cannot get proxy config, id: [%s]", clientID)
+		return nil, err
+	}
+	if err = q.CheckGatewayBindings(userInfo, oldProxyCfg, serverID, &typedProxyCfg); err != nil {
 		return nil, err
 	}
 	oldTypedProxyCfg, oldTypedErr := oldProxyCfg.GetTypedProxyConfig()

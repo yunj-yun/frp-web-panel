@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yunj-yun/frp-web-panel/defs"
@@ -72,9 +74,39 @@ func RefreshCertificateStatuses(appInstance app.Application) {
 		scope := certificateServerScope{userID: certificate.UserID, tenantID: certificate.TenantID, serverID: certificate.ServerID}
 		grouped[scope] = append(grouped[scope], certificate)
 	}
+	// Removing the last certificate leaves no certificate to drive retries.
+	db := appInstance.GetDBManager().GetDefaultDB()
+	pending := map[certificateServerScope]uint{}
+	var cleanups []models.CaddyCleanup
+	if err := db.Select("MAX(id) AS id, user_id, tenant_id, server_id").Group("user_id, tenant_id, server_id").Find(&cleanups).Error; err != nil {
+		logger.Logger(ctx).WithError(err).Error("list pending Caddy cleanups")
+	}
+	for _, item := range cleanups {
+		scope := certificateServerScope{userID: item.UserID, tenantID: item.TenantID, serverID: item.ServerID}
+		pending[scope] = item.ID
+		if _, ok := grouped[scope]; !ok {
+			grouped[scope] = nil
+		}
+	}
 	for scope, items := range grouped {
 		server, err := dao.NewQuery(ctx).AdminGetServerByServerID(scope.serverID)
-		if err != nil || server.UserID != scope.userID || server.TenantID != scope.tenantID || appInstance.GetClientsManager().Get(scope.serverID) == nil {
+		if err != nil || (scope.serverID != defs.DefaultServerID && (server.UserID != scope.userID || server.TenantID != scope.tenantID)) {
+			continue
+		}
+		// Retry offline changes and recover older Compose deployments after a
+		// Caddy restart. The Agent compares the active document before loading.
+		userInfo := &models.UserEntity{UserID: scope.userID, TenantID: scope.tenantID, Status: models.STATUS_NORMAL}
+		if err := SyncServerCaddy(appInstance, userInfo, scope.serverID); err != nil {
+			logger.Logger(ctx).WithError(err).Warnf("reconcile Caddy on %s", scope.serverID)
+		} else if id := pending[scope]; id > 0 {
+			if err := db.Where("user_id=? AND tenant_id=? AND server_id=? AND id<=?", scope.userID, scope.tenantID, scope.serverID, id).Delete(&models.CaddyCleanup{}).Error; err != nil {
+				logger.Logger(ctx).WithError(err).Warn("acknowledge Caddy cleanup")
+			}
+		}
+		if len(items) == 0 {
+			continue
+		}
+		if appInstance.GetClientsManager().Get(scope.serverID) == nil {
 			continue
 		}
 		response := &pb.GetCaddyStatusResponse{}
@@ -87,7 +119,6 @@ func RefreshCertificateStatuses(appInstance app.Application) {
 		if response.GetStatus().GetCode() != pb.RespCode_RESP_CODE_SUCCESS {
 			continue
 		}
-		userInfo := &models.UserEntity{UserID: scope.userID, TenantID: scope.tenantID, Status: models.STATUS_NORMAL}
 		applyCertificateMetadata(ctx, userInfo, items, response.GetCertificates())
 	}
 	// Caddy completes ACME asynchronously and reports failures through its log,
@@ -165,6 +196,9 @@ func processJob(ctx *app.Context, jobID uint) error {
 	return completeJob(ctx, job, nil)
 }
 
+// Serialize read/render/apply for a node, with bounded lock storage.
+var syncLocks [64]sync.Mutex
+
 // SyncServerCaddy renders and applies the complete desired configuration for
 // one Server. It is shared by certificate jobs and gateway route mutations so
 // a newly created route is applied even when no certificate job is pending.
@@ -173,6 +207,11 @@ func SyncServerCaddy(appInstance app.Application, userInfo models.UserInfo, serv
 		return fmt.Errorf("invalid sync context")
 	}
 	serverID = strings.TrimSpace(serverID)
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(serverID))
+	lock := &syncLocks[h.Sum32()%uint32(len(syncLocks))]
+	lock.Lock()
+	defer lock.Unlock()
 	if serverID == "" {
 		return fmt.Errorf("server id is required")
 	}
@@ -192,6 +231,30 @@ func SyncServerCaddy(appInstance app.Application, userInfo models.UserInfo, serv
 		return fmt.Errorf("list gateway routes: %w", err)
 	}
 	active := activeRoutes(routes)
+	if len(active) > 0 {
+		cfg, err := server.GetConfigContent()
+		if err != nil {
+			return err
+		}
+		// Old versions allowed deletion of the backing HTTP tunnel. Keep such
+		// routes editable but don't keep advertising a working upstream.
+		valid := make([]*models.GatewayRoute, 0, len(active))
+		for _, route := range active {
+			proxy, err := query.GetProxyConfigByID(userInfo, route.ProxyID)
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			if proxy != nil && !proxy.Stopped && proxy.ServerID == serverID && int(route.UpstreamPort) == cfg.VhostHTTPPort {
+				typed, err := proxy.GetTypedProxyConfig()
+				if err == nil && dao.ExposesDomain(typed, cfg.SubDomainHost, route.Domain) {
+					valid = append(valid, route)
+					continue
+				}
+			}
+			markGatewayRoutes(ctx, userInfo, []*models.GatewayRoute{route}, models.GatewayRouteStatusError, "HTTP tunnel or vhost no longer matches this route. Check the binding and sync again.", nil)
+		}
+		active = valid
+	}
 	certificates, err := query.AdminListManagedCertificatesByServer(userInfo.GetUserID(), userInfo.GetTenantID(), serverID)
 	if err != nil {
 		return fmt.Errorf("list managed certificates: %w", err)
@@ -296,10 +359,13 @@ func markGatewayRoutes(ctx *app.Context, userInfo models.UserInfo, routes []*mod
 		if route == nil || route.Status == models.GatewayRouteStatusDisabled {
 			continue
 		}
+		if route.Status == status && route.ErrorMessage == strings.TrimSpace(message) {
+			continue
+		}
 		route.Status = status
 		route.ErrorMessage = strings.TrimSpace(message)
 		route.LastAppliedAt = appliedAt
-		if err := mutation.UpdateGatewayRoute(userInfo, route); err != nil {
+		if err := mutation.SetGatewayResult(userInfo, route); err != nil {
 			logger.Logger(ctx).WithError(err).Warnf("update gateway route %d sync status", route.ID)
 		}
 	}

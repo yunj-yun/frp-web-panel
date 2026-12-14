@@ -51,6 +51,7 @@ function PortsContent() {
   })
 
   const snapshot = portsQuery.data?.snapshots.find((item) => item.nodeId === nodeId)
+  const reservations = portsQuery.data?.reservations.filter((item) => item.nodeId === nodeId) ?? []
   const sockets = snapshot?.sockets ?? emptySockets
   const filteredSockets = useMemo(() => {
     const normalizedKeyword = keyword.trim().toLowerCase()
@@ -139,6 +140,19 @@ function PortsContent() {
             )}
           </section>
 
+          {nodeKind === 'server' && nodeId && portsQuery.isSuccess && (
+            <section className="space-y-2">
+              <h2 className="font-medium">{t('ports.reservations')} ({reservations.length})</h2>
+              <p className="text-sm text-muted-foreground">{t('ports.reservationHint')}</p>
+              <div className="flex flex-wrap gap-2">
+                {reservations.map((item) => (
+                  <Badge key={[item.protocol, item.port, item.resourceId].join('-')} variant="outline" className="break-all">
+                    {item.protocol.toUpperCase()} {item.port} · {item.resourceType} {item.resourceId}
+                  </Badge>
+                ))}
+              </div>
+            </section>
+          )}
           {!nodeId ? (
             <div className="flex min-h-56 flex-col items-center justify-center gap-3 rounded-md border border-dashed text-center">
               <Activity className="size-6 text-muted-foreground" />

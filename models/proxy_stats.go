@@ -35,6 +35,7 @@ func (*ProxyStats) TableName() string {
 // HistoryProxyStats 历史流量统计，不保证精准，只是为了展示。精准请使用 proxies 表中的 history_traffic_in/history_traffic_out
 // 后续看看是否要改成时序类数据 https://github.com/nakabonne/tstorage
 type HistoryProxyStats struct {
+	Live bool `gorm:"-" json:"-"`
 	gorm.Model
 	ProxyID        int    `json:"proxy_id" gorm:"index"`
 	ServerID       string `json:"server_id" gorm:"index"`

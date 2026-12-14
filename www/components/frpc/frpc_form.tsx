@@ -118,6 +118,7 @@ export const FRPCForm: React.FC<FRPCFormProps> = ({ clientID, serverID, clientCo
               <SelectValue placeholder={t('proxy.form.type')} />
             </SelectTrigger>
             <SelectContent>
+              <SelectItem value="https">HTTPS</SelectItem>
               <SelectItem value="http">{t('proxy.type.http')}</SelectItem>
               <SelectItem value="tcp">{t('proxy.type.tcp')}</SelectItem>
               <SelectItem value="udp">{t('proxy.type.udp')}</SelectItem>

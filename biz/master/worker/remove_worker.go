@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"github.com/samber/lo"
 	"github.com/yunj-yun/frp-web-panel/biz/master/proxy"
 	"github.com/yunj-yun/frp-web-panel/common"
 	"github.com/yunj-yun/frp-web-panel/pb"
@@ -8,7 +9,6 @@ import (
 	"github.com/yunj-yun/frp-web-panel/services/dao"
 	"github.com/yunj-yun/frp-web-panel/services/rpc"
 	"github.com/yunj-yun/frp-web-panel/utils/logger"
-	"github.com/samber/lo"
 )
 
 func RemoveWorker(ctx *app.Context, req *pb.RemoveWorkerRequest) (*pb.RemoveWorkerResponse, error) {
@@ -28,23 +28,25 @@ func RemoveWorker(ctx *app.Context, req *pb.RemoveWorkerRequest) (*pb.RemoveWork
 		return nil, err
 	}
 
-	if ingressesToDelete, err := q.GetProxyConfigsByWorkerId(userInfo, workerId); err == nil {
-		for _, ingressToDelete := range ingressesToDelete {
-			logger.Logger(ctx).Infof("start to remove worker ingress on server: [%s] client: [%s], name: [%s]", ingressToDelete.ServerID, ingressToDelete.ClientID, ingressToDelete.Name)
+	ingressesToDelete, err := q.GetProxyConfigsByWorkerId(userInfo, workerId)
+	if err != nil {
+		return nil, err
+	}
+	for _, ingressToDelete := range ingressesToDelete {
+		logger.Logger(ctx).Infof("start to remove worker ingress on server: [%s] client: [%s], name: [%s]", ingressToDelete.ServerID, ingressToDelete.ClientID, ingressToDelete.Name)
 
-			resp, err := proxy.DeleteProxyConfig(ctx, &pb.DeleteProxyConfigRequest{
-				ServerId: lo.ToPtr(ingressToDelete.ServerID),
-				ClientId: lo.ToPtr(ingressToDelete.ClientID),
-				Name:     lo.ToPtr(ingressToDelete.Name),
-			})
+		_, err := proxy.DeleteProxyConfig(ctx, &pb.DeleteProxyConfigRequest{
+			ServerId: lo.ToPtr(ingressToDelete.ServerID),
+			ClientId: lo.ToPtr(ingressToDelete.ClientID),
+			Name:     lo.ToPtr(ingressToDelete.Name),
+		})
 
-			if err != nil {
-				logger.Logger(ctx).WithError(err).Errorf("cannot remove worker ingress on server: [%s] client: [%s], name: [%s], resp is: [%s]",
-					ingressToDelete.ServerID, ingressToDelete.ClientID, ingressToDelete.Name, resp.String())
-				return nil, err
-			}
-			logger.Logger(ctx).Infof("remove worker ingress success on server: [%s] client: [%s], name: [%s]", ingressToDelete.ServerID, ingressToDelete.ClientID, ingressToDelete.Name)
+		if err != nil {
+			logger.Logger(ctx).WithError(err).Errorf("cannot remove worker ingress on server: [%s] client: [%s], name: [%s]",
+				ingressToDelete.ServerID, ingressToDelete.ClientID, ingressToDelete.Name)
+			return nil, err
 		}
+		logger.Logger(ctx).Infof("remove worker ingress success on server: [%s] client: [%s], name: [%s]", ingressToDelete.ServerID, ingressToDelete.ClientID, ingressToDelete.Name)
 	}
 
 	if err := mut.DeleteWorker(userInfo, workerId); err != nil {

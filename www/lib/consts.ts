@@ -79,6 +79,25 @@ export const TypedProxyConfigValid = (typedProxyCfg: TypedProxyConfig | undefine
   return typedProxyCfg?.localPort && typedProxyCfg.localIP && typedProxyCfg.name && typedProxyCfg.type ? true : false
 }
 
+// The single-tunnel editor accepts one entry even though frpc uses an array.
+export function parseProxyDraft(text: string, lockedName?: string): TypedProxyConfig[] {
+  const items = JSON.parse(text)
+  if (!Array.isArray(items) || items.length !== 1) throw new Error('invalid_config')
+  const cfg = items[0]
+  const port = (value: number) => Number.isInteger(value) && value > 0 && value <= 65535
+  const nonEmpty = (value: unknown) => typeof value === 'string' && value.trim().length > 0
+  if (!cfg || !nonEmpty(cfg.name) || (lockedName && cfg.name !== lockedName)
+    || !['http', 'https', 'tcp', 'udp', 'stcp', 'xtcp', 'sudp', 'tcpmux'].includes(cfg.type)
+    || (cfg.plugin != null && !nonEmpty(cfg.plugin.type))
+    || (!cfg.plugin && (!port(cfg.localPort) || !nonEmpty(cfg.localIP)))
+    || (['tcp', 'udp'].includes(cfg.type) && !port(cfg.remotePort))
+    || (cfg.customDomains != null && (!Array.isArray(cfg.customDomains) || !cfg.customDomains.every(nonEmpty)))
+    || (['http', 'https'].includes(cfg.type) && !nonEmpty(cfg.subdomain) && !cfg.customDomains?.length)) {
+    throw new Error('invalid_config')
+  }
+  return items
+}
+
 export const IsIDValid = (clientID: string | undefined): boolean => {
   if (clientID == undefined) {
     return false
@@ -239,6 +258,7 @@ export const DockerComposeFile = (
       [
         'mkdir -p /etc/caddy /data /config',
         'if [ ! -s /etc/caddy/Caddyfile ] || ! caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then printf \'%s\\n\' \':80 {\' \'    respond "Caddy is ready"\' \'}\' > /etc/caddy/Caddyfile; fi',
+        'if [ -s /config/caddy/autosave.json ] && caddy validate --config /config/caddy/autosave.json >/dev/null 2>&1; then exec caddy run --resume; fi',
         'exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile',
       ].join('; '),
     ]

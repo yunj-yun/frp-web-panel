@@ -65,7 +65,7 @@ func trafficHistoryDeltas(rows []*models.HistoryProxyStats, start, end time.Time
 		previous := state[key]
 		current := &trafficHistoryAggregate{lastIn: row.TrafficIn, lastOut: row.TrafficOut}
 		trafficIn, trafficOut := row.TrafficIn, row.TrafficOut
-		if previous != nil {
+		if previous != nil && !row.Live {
 			trafficIn = row.TrafficIn - previous.lastIn
 			trafficOut = row.TrafficOut - previous.lastOut
 			if trafficIn < 0 {
@@ -79,7 +79,7 @@ func trafficHistoryDeltas(rows []*models.HistoryProxyStats, start, end time.Time
 		current.item = &pb.TrafficHistoryItem{
 			ProxyId: uint32(row.ProxyID), Name: row.Name, Type: row.Type,
 			ClientId: row.ClientID, ServerId: row.ServerID,
-			TrafficIn: trafficIn, TrafficOut: trafficOut, StatAt: statAt.UnixMilli(),
+			TrafficIn: trafficIn, TrafficOut: trafficOut, StatAt: statAt.UnixMilli(), StatDay: statAt.In(time.Local).Format(time.DateOnly),
 		}
 		state[key] = current
 		if statAt.Before(start) || !statAt.Before(end) {
@@ -142,6 +142,21 @@ func ListTrafficHistory(c *app.Context, req *pb.ListTrafficHistoryRequest) (*pb.
 
 func trafficHistoryRange(req *pb.ListTrafficHistoryRequest) (time.Time, time.Time, error) {
 	end := time.Now()
+	if days := req.GetRecentDays(); days > 0 {
+		if days > 366 {
+			return time.Time{}, time.Time{}, fmt.Errorf("invalid recent days")
+		}
+		end = time.Date(end.Year(), end.Month(), end.Day()+1, 0, 0, 0, 0, end.Location())
+		return end.AddDate(0, 0, -int(days)), end, nil
+	}
+	if req.StartDate != nil || req.EndDate != nil {
+		from, e1 := time.ParseInLocation(time.DateOnly, req.GetStartDate(), time.Local)
+		until, e2 := time.ParseInLocation(time.DateOnly, req.GetEndDate(), time.Local)
+		if e1 != nil || e2 != nil || !until.After(from) || until.After(from.AddDate(0, 0, 366)) {
+			return time.Time{}, time.Time{}, fmt.Errorf("invalid calendar range")
+		}
+		return from, until, nil
+	}
 	if req.EndAt != nil && req.GetEndAt() > 0 {
 		end = time.UnixMilli(req.GetEndAt())
 	}

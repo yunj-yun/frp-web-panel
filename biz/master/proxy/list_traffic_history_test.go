@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"github.com/yunj-yun/frp-web-panel/pb"
 	"testing"
 	"time"
 
@@ -54,5 +55,34 @@ func TestTrafficHistoryDeltasSortsSnapshotsBeforeDiffing(t *testing.T) {
 	}
 	if items[1].TrafficIn != 40 || items[2].TrafficIn != 40 {
 		t.Fatalf("snapshots were not sorted before diffing: %+v", items)
+	}
+}
+
+func TestLiveDayDoesNotSubtractYesterday(t *testing.T) {
+	start, end, err := trafficHistoryRange(&pb.ListTrafficHistoryRequest{RecentDays: ptrDays(1)})
+	if err != nil || !start.AddDate(0, 0, 1).Equal(end) || start.Hour() != 0 {
+		t.Fatal(start, end, err)
+	}
+	rows := []*models.HistoryProxyStats{
+		{ProxyID: 1, TrafficIn: 20, StatDate: start.AddDate(0, 0, -1)},
+		{ProxyID: 1, TrafficIn: 65, StatDate: start, Live: true},
+		{ProxyID: 1, TrafficIn: 99, StatDate: end},
+	}
+	items, total, _ := trafficHistoryDeltas(rows, start, end)
+	if len(items) != 1 || total != 65 || items[0].StatDay != start.Format(time.DateOnly) {
+		t.Fatal(items, total)
+	}
+}
+func ptrDays(d uint32) *uint32 { return &d }
+
+func TestHistoryKeepsDistinctStatsIDsForSameName(t *testing.T) {
+	start := time.Date(2026, 12, 13, 0, 0, 0, 0, time.Local)
+	rows := []*models.HistoryProxyStats{
+		{ProxyID: 4, Name: "web", TrafficIn: 100, StatDate: start},
+		{ProxyID: 7, Name: "web", TrafficIn: 120, StatDate: start.AddDate(0, 0, 1)},
+	}
+	items, in, _ := trafficHistoryDeltas(rows, start, start.AddDate(0, 0, 2))
+	if len(items) != 2 || items[0].ProxyId != 4 || items[1].ProxyId != 7 || in != 220 {
+		t.Fatal(items, in)
 	}
 }

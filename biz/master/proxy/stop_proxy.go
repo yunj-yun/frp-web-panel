@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	v1 "github.com/fatedier/frp/pkg/config/v1"
+	"github.com/samber/lo"
 	"github.com/yunj-yun/frp-web-panel/biz/master/client"
 	"github.com/yunj-yun/frp-web-panel/common"
 	"github.com/yunj-yun/frp-web-panel/defs"
@@ -9,8 +11,6 @@ import (
 	"github.com/yunj-yun/frp-web-panel/services/app"
 	"github.com/yunj-yun/frp-web-panel/services/dao"
 	"github.com/yunj-yun/frp-web-panel/utils/logger"
-	v1 "github.com/fatedier/frp/pkg/config/v1"
-	"github.com/samber/lo"
 )
 
 func StopProxy(ctx *app.Context, req *pb.StopProxyRequest) (*pb.StopProxyResponse, error) {
@@ -40,6 +40,9 @@ func StopProxy(ctx *app.Context, req *pb.StopProxyRequest) (*pb.StopProxyRespons
 	})
 	if err != nil {
 		logger.Logger(ctx).WithError(err).Errorf("cannot get proxy config, client: [%s], server: [%s], proxy name: [%s]", clientID, serverID, proxyName)
+		return nil, err
+	}
+	if err = dao.NewQuery(ctx).CheckGatewayBindings(userInfo, proxyConfig, "", nil); err != nil {
 		return nil, err
 	}
 	typedProxyConfig, err := proxyConfig.GetTypedProxyConfig()

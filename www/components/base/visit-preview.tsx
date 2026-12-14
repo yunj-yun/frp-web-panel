@@ -1,6 +1,6 @@
 import { Server } from "@/lib/pb/common";
 import { TypedClientPluginOptions } from "@/types/plugin";
-import { HTTPProxyConfig, TypedProxyConfig } from "@/types/proxy";
+import { DomainConfig, HTTPProxyConfig, TypedProxyConfig } from "@/types/proxy";
 import { ServerConfig } from "@/types/server";
 import { ArrowRight, Globe, Monitor } from 'lucide-react';
 
@@ -32,7 +32,7 @@ export function ServerSideVisitPreview({ server, typedProxyConfig, withIcon = tr
     <span className="text-nowrap">{typedProxyConfig.type == "http" ? "http://" : ""}{
       typedProxyConfig.type == "http" ? (
         getServerAuth(typedProxyConfig as HTTPProxyConfig) + getServerHost(typedProxyConfig as HTTPProxyConfig, serverCfg, serverAddress)
-      ) : serverAddress
+      ) : typedProxyConfig.type === "https" ? "https://" + getServerHost(typedProxyConfig, serverCfg, serverAddress) : serverAddress
     }:{serverPort || "?"}{
         typedProxyConfig.type == "http" ?
           getServerPath(typedProxyConfig as HTTPProxyConfig) : ""
@@ -88,7 +88,7 @@ function getServerPath(httpProxyConfig: HTTPProxyConfig) {
   return `[${httpProxyConfig.locations.join(", ")}]`;
 }
 
-function getServerHost(httpProxyConfig: HTTPProxyConfig, serverCfg: ServerConfig, serverAddress: string) {
+function getServerHost(httpProxyConfig: DomainConfig, serverCfg: ServerConfig, serverAddress: string) {
   let allHosts = []
   if (httpProxyConfig.subdomain) {
     allHosts.push(`${httpProxyConfig.subdomain}.${serverCfg.subDomainHost}`);

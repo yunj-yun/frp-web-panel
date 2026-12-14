@@ -1,16 +1,16 @@
 # Build images can be overridden when a deployment uses a registry mirror.
 ARG FRONTEND_IMAGE=node:20-alpine
 ARG GO_IMAGE=golang:1.24-alpine
-ARG RUNTIME_IMAGE=alpine:3.22
+ARG RUNTIME_IMAGE=debian:bookworm-slim
 
 FROM --platform=$BUILDPLATFORM ${FRONTEND_IMAGE} AS frontend
 WORKDIR /app/www
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN npm install --global pnpm@9.15.9
+RUN corepack prepare pnpm@9.15.9 --activate
 COPY www/package.json www/pnpm-lock.yaml www/pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN corepack pnpm@9.15.9 install --frozen-lockfile
 COPY www/ ./
-RUN pnpm exec next build
+RUN corepack pnpm@9.15.9 exec next build
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS builder
 WORKDIR /app
@@ -28,7 +28,7 @@ RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X 
 
 FROM ${RUNTIME_IMAGE}
 WORKDIR /app
-RUN apk add --no-cache ca-certificates tzdata iproute2 curl bash && mkdir -p /data
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates tzdata iproute2 curl bash libstdc++6 && rm -rf /var/lib/apt/lists/* && mkdir -p /data
 COPY --from=builder /app/frp-panel ./frp-panel
 ENV TZ=Asia/Shanghai
 ENV DB_DSN=/data/data.db?_pragma=journal_mode(WAL)

@@ -195,6 +195,16 @@ func (m *serverMutation) DeleteServer(userInfo models.UserInfo, serverID string)
 	}
 	db := m.ctx.GetApp().GetDBManager().GetDefaultDB()
 	return db.Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&models.GatewayRoute{}).Where(gatewayRouteScope(userInfo)).Where("server_id = ?", serverID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return fmt.Errorf("server still has %d gateway routes", count)
+		}
+		if err := tx.Where("user_id=? AND tenant_id=? AND server_id=?", userInfo.GetUserID(), userInfo.GetTenantID(), serverID).Delete(&models.CaddyCleanup{}).Error; err != nil {
+			return err
+		}
 		if err := releaseActivePortReservations(tx.Where("user_id = ? AND tenant_id = ? AND node_id = ? AND node_type = ? AND status = ?",
 			userInfo.GetUserID(), userInfo.GetTenantID(), serverID, models.NodeTypeServer, models.PortReservationStatusActive)); err != nil {
 			return err

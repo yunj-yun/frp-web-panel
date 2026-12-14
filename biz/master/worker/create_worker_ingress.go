@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	v1 "github.com/fatedier/frp/pkg/config/v1"
 	"github.com/yunj-yun/frp-web-panel/biz/master/proxy"
 	"github.com/yunj-yun/frp-web-panel/common"
 	"github.com/yunj-yun/frp-web-panel/defs"
@@ -12,7 +13,6 @@ import (
 	"github.com/yunj-yun/frp-web-panel/services/app"
 	"github.com/yunj-yun/frp-web-panel/services/dao"
 	"github.com/yunj-yun/frp-web-panel/utils/logger"
-	v1 "github.com/fatedier/frp/pkg/config/v1"
 )
 
 func IngressName(worker *models.Worker, cli *models.ClientEntity) string {
@@ -33,21 +33,28 @@ func CreateWorkerIngress(ctx *app.Context, req *pb.CreateWorkerIngressRequest) (
 		userInfo = common.GetUserInfo(ctx)
 	)
 
-	clientEntity, err := proxy.GetClientWithMakeShadow(ctx, clientId, serverId)
-	if err != nil {
-		logger.Logger(ctx).WithError(err).Errorf("cannot get client, id: [%s]", clientId)
-		return nil, err
-	}
-
-	_, err = dao.NewQuery(ctx).GetServerByServerID(userInfo, serverId)
+	srv, err := dao.NewQuery(ctx).GetServerByServerID(userInfo, serverId)
 	if err != nil {
 		logger.Logger(ctx).WithError(err).Errorf("cannot get server, id: [%s]", serverId)
 		return nil, err
 	}
 
+	config, err := srv.GetConfigContent()
+	if err != nil {
+		return nil, err
+	}
+	if config.VhostHTTPPort == 0 || strings.TrimSpace(config.SubDomainHost) == "" {
+		return nil, fmt.Errorf("configure vhostHTTPPort and subDomainHost on server %s before creating a Worker ingress", serverId)
+	}
 	workerToExpose, err := dao.NewQuery(ctx).GetWorkerByWorkerID(userInfo, workerId)
 	if err != nil {
 		logger.Logger(ctx).WithError(err).Errorf("cannot get worker, id: [%s]", workerId)
+		return nil, err
+	}
+
+	clientEntity, err := proxy.GetClientWithMakeShadow(ctx, clientId, serverId)
+	if err != nil {
+		logger.Logger(ctx).WithError(err).Errorf("cannot get client, id: [%s]", clientId)
 		return nil, err
 	}
 
